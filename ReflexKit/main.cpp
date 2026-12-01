@@ -1,5 +1,6 @@
 #include <iostream>
-
+#include <optional>
+#include <string>
 
 #define REFLECT_COMPONENT()
 #define REFLECT_FIELD(...)
@@ -7,14 +8,23 @@
 REFLECT_COMPONENT()
 struct Health
 {
-	REFLECT_FIELD()
+	REFLECT_FIELD(Range(0.0f, 100.0f))
 	float current = 100.0f;
+	REFLECT_FIELD()
+	float maximum = 100.0f;
+};
+
+struct FloatRange
+{
+	float minimum;
+	float maximum;
 };
 
 struct FloatField
 {
 	const char* name;
 	float Health::* member;
+	std::optional<FloatRange> range;
 };
 
 #include "reflection.generated.h"
@@ -22,9 +32,14 @@ struct FloatField
 int main() {
 
 	Health health;
-	std::cout << field.name << ": " << health.*(field.member) << std::endl;
-	health.*(field.member) = 75.0f;
-	std::cout << field.name << ": " << health.*(field.member) << std::endl;
+	for (const auto& field : fields) {
+		std::cout << field.name << ": " << health.*(field.member) << '\n';
+		std::cout << "Range: " << (field.range ? std::to_string(field.range->minimum) + " to " + std::to_string(field.range->maximum) : "None") << '\n';
+	}
+	health.current = 75.0f;
+	for (const auto& field : fields) {
+		std::cout << field.name << ": " << health.*(field.member) << '\n';
+	}
 
 	return 0;
 }

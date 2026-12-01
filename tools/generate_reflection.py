@@ -13,13 +13,30 @@ def main():
         if marker == "REFLECT_COMPONENT()":
             declaration = lines[index + 1].strip()
             component = declaration.split()[1]
-        elif marker == "REFLECT_FIELD()" and component is not None:
+        elif (
+            component is not None
+            and marker.startswith("REFLECT_FIELD(")
+            and marker.endswith(")")
+        ):
             declaration = lines[index + 1].strip()
             field = declaration.split("=", 1)[0].split()[-1]
-            declarations.append(f'constexpr FloatField field{{"{field}", &{component}::{field}}};')
+            options = marker[len("REFLECT_FIELD("):-1].strip()
+            range_value = "std::nullopt"
+
+            if options:
+                if not options.startswith("Range(") or not options.endswith(")"):
+                    raise ValueError(f"Opción desconocida en {field}: {options}")
+
+                minimum, maximum = options[len("Range("):-1].split(",")
+                range_value = f"FloatRange{{{minimum.strip()}, {maximum.strip()}}}"
+
+            declarations.append(
+                f'    {{"{field}", &{component}::{field}, {range_value}}},'
+            )
 
     output = source.with_name("reflection.generated.h")
-    output.write_text("\n".join(declarations) + "\n", encoding="utf-8")
+    generated = "constexpr FloatField fields[] = {\n" + "\n".join(declarations) + "\n};\n"
+    output.write_text(generated, encoding="utf-8")
 
 if __name__ == "__main__":
     main()
