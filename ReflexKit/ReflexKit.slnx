@@ -3,5 +3,8 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
+  <Folder Name="/Elementos de la solución/">
+    <File Path="../tools/generate_reflection.py" />
+  </Folder>
   <Project Path="ReflexKit.vcxproj" />
 </Solution>

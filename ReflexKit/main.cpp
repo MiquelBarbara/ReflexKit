@@ -1,8 +1,13 @@
-#pragma once
 #include <iostream>
 
+
+#define REFLECT_COMPONENT()
+#define REFLECT_FIELD(...)
+
+REFLECT_COMPONENT()
 struct Health
 {
+	REFLECT_FIELD()
 	float current = 100.0f;
 };
 
@@ -12,7 +17,7 @@ struct FloatField
 	float Health::* member;
 };
 
-constexpr FloatField field{ "current", &Health::current };
+#include "reflection.generated.h"
 
 int main() {
 
