@@ -1,4 +1,44 @@
+import re
 from pathlib import Path
+
+
+def generate_enum(source, lines, declaration_index):
+    declaration = lines[declaration_index].partition("//")[0].strip()
+    signature, brace, remainder = declaration.partition("{")
+    match = re.fullmatch(r"enum\s+class\s+([A-Za-z_]\w*)(?:\s*:\s*[^;{}]+)?", signature.strip())
+    if not match or remainder.strip():
+        raise ValueError(f"{source}:{declaration_index + 1}: se esperaba una declaración enum class")
+
+    name = match[1]
+    index = declaration_index + 1
+    if not brace:
+        if index >= len(lines) or lines[index].partition("//")[0].strip() != "{":
+            raise ValueError(f"{source}:{index + 1}: se esperaba '{{' después de {name}")
+        index += 1
+
+    options = []
+    for line_index in range(index, len(lines)):
+        line = lines[line_index].partition("//")[0].strip()
+        if not line:
+            continue
+        if line == "};":
+            if not options:
+                raise ValueError(f"{source}:{line_index + 1}: {name} debe declarar alguna opción")
+            return "\n".join([
+                f"template<> struct EnumMetadata<{name}> {{",
+                "    static constexpr EnumOption options[] = {",
+                *options,
+                "    };",
+                "};",
+            ])
+
+        match = re.fullmatch(r"([A-Za-z_]\w*)(?:\s*=\s*[^,{};]+)?\s*,?", line)
+        if not match:
+            raise ValueError(f"{source}:{line_index + 1}: se esperaba una opción de {name} por línea")
+        option = match[1]
+        options.append(f'        {{"{option}", enumNumber({name}::{option})}},')
+
+    raise ValueError(f"{source}:{declaration_index + 1}: falta '}};' para cerrar {name}")
 
 
 def main():
@@ -6,11 +46,16 @@ def main():
     lines = source.read_text(encoding="utf-8-sig").splitlines()
     component = None
     declarations = []
+    enum_metadata = []
 
     for index, line in enumerate(lines):
         marker = line.strip()
 
-        if marker == "REFLECT_COMPONENT()":
+        if marker == "REFLECT_ENUM()":
+            if index + 1 >= len(lines):
+                raise ValueError(f"{source}:{index + 1}: falta la declaración del enum")
+            enum_metadata.append(generate_enum(source, lines, index + 1))
+        elif marker == "REFLECT_COMPONENT()":
             declaration = lines[index + 1].strip()
             component = declaration.split()[1]
         elif (
@@ -35,8 +80,9 @@ def main():
             )
 
     output = source.with_name("reflection.generated.h")
-    generated = "constexpr Field fields[] = {\n" + "\n".join(declarations) + "\n};\n"
-    output.write_text(generated, encoding="utf-8")
+    fields = "\n".join(["constexpr Field fields[] = {", *declarations, "};"])
+    generated = "\n\n".join([*enum_metadata, fields])
+    output.write_text(generated + "\n", encoding="utf-8")
 
 if __name__ == "__main__":
     main()
