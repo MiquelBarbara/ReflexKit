@@ -6,5 +6,5 @@
   <Folder Name="/Elementos de la solución/">
     <File Path="../tools/generate_reflection.py" />
   </Folder>
-  <Project Path="ReflexKit.vcxproj" />
+  <Project Path="ReflexKit.vcxproj" Id="b58638e3-edd7-4317-be96-324614747dd7" />
 </Solution>

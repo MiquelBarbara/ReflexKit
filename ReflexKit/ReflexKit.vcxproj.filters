@@ -24,4 +24,7 @@
       <Filter>Archivos de encabezado</Filter>
     </ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="..\tools\generate_reflection.py" />
+  </ItemGroup>
 </Project>

@@ -143,6 +143,22 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="reflection.generated.h" />
+    <ClInclude Include="Value.h" />
+  </ItemGroup>
+  <Import Project="ReflectionPython.props.user" Condition="Exists('ReflectionPython.props.user')" />
+  <PropertyGroup>
+    <CustomBuildBeforeTargets>ClCompile</CustomBuildBeforeTargets>
+    <ReflectionPythonCommand Condition="'$(REFLEXKIT_PYTHON)' == ''">py -3</ReflectionPythonCommand>
+    <ReflectionPythonCommand Condition="'$(REFLEXKIT_PYTHON)' != ''">"$(REFLEXKIT_PYTHON)"</ReflectionPythonCommand>
+  </PropertyGroup>
+  <ItemGroup>
+    <CustomBuild Include="..\tools\generate_reflection.py">
+      <Command>$(ReflectionPythonCommand) "%(FullPath)"</Command>
+      <AdditionalInputs>$(MSBuildProjectDirectory)\main.cpp</AdditionalInputs>
+      <Outputs>$(MSBuildProjectDirectory)\reflection.generated.h</Outputs>
+      <Message>Generando reflexion de ReflexKit...</Message>
+      <LinkObjects>false</LinkObjects>
+    </CustomBuild>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

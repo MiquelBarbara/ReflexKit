@@ -31,11 +31,11 @@ def main():
                 range_value = f"FloatRange{{{minimum.strip()}, {maximum.strip()}}}"
 
             declarations.append(
-                f'    {{"{field}", &{component}::{field}, {range_value}}},'
+                f'    reflect<&{component}::{field}>("{field}", {range_value}),'
             )
 
     output = source.with_name("reflection.generated.h")
-    generated = "constexpr FloatField fields[] = {\n" + "\n".join(declarations) + "\n};\n"
+    generated = "constexpr Field fields[] = {\n" + "\n".join(declarations) + "\n};\n"
     output.write_text(generated, encoding="utf-8")
 
 if __name__ == "__main__":

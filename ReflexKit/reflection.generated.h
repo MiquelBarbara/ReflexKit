@@ -1,4 +1,5 @@
-constexpr FloatField fields[] = {
-    {"current", &Health::current, FloatRange{0.0f, 100.0f}},
-    {"maximum", &Health::maximum, std::nullopt},
+constexpr Field fields[] = {
+    reflect<&Health::current>("current", FloatRange{0.0f, 100.0f}),
+    reflect<&Health::maximum>("maximum", std::nullopt),
+    reflect<&Health::invulnerable>("invulnerable", std::nullopt),
 };

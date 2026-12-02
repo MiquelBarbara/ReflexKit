@@ -1,7 +1,10 @@
 #include <iostream>
+#include <limits>
 #include <optional>
-#include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
+#include "Value.h"
 
 #define REFLECT_COMPONENT()
 constexpr bool validFieldOptions(std::string_view options)
@@ -21,6 +24,8 @@ struct Health
 	float current = 100.0f;
 	REFLECT_FIELD()
 	float maximum = 100.0f;
+	REFLECT_FIELD()
+	bool invulnerable = false;
 };
 
 struct FloatRange
@@ -29,25 +34,74 @@ struct FloatRange
 	float maximum;
 };
 
-struct FloatField
+struct Field
 {
 	const char* name;
-	float Health::* member;
+	Value (*read)(const Health&);
+	bool (*write)(Health&, const Value&);
 	std::optional<FloatRange> range;
 };
 
+template<auto Member>
+constexpr Field reflect(const char* name, std::optional<FloatRange> range)
+{
+	using T = std::remove_cvref_t<decltype(std::declval<Health&>().*Member)>;
+	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, float>);
+
+	return {
+		name,
+		[](const Health& health) -> Value {
+			if constexpr (std::is_same_v<T, bool>)
+				return Value::boolean(health.*Member);
+			else
+				return Value::real(health.*Member);
+		},
+		[](Health& health, const Value& value) -> bool {
+			if constexpr (std::is_same_v<T, bool>)
+			{
+				const auto* boolean = value.getIf<bool>();
+				if (!boolean) return false;
+				health.*Member = *boolean;
+			}
+			else
+			{
+				const auto* number = value.getIf<double>();
+				constexpr double limit = std::numeric_limits<float>::max();
+				if (!number || !(*number >= -limit && *number <= limit)) return false;
+				health.*Member = static_cast<float>(*number);
+			}
+			return true;
+		},
+		range,
+	};
+}
+
 #include "reflection.generated.h"
 
-int main() {
-
+int main()
+{
 	Health health;
-	for (const auto& field : fields) {
-		std::cout << field.name << ": " << health.*(field.member) << '\n';
-		std::cout << "Range: " << (field.range ? std::to_string(field.range->minimum) + " to " + std::to_string(field.range->maximum) : "None") << '\n';
-	}
-	health.current = 75.0f;
-	for (const auto& field : fields) {
-		std::cout << field.name << ": " << health.*(field.member) << '\n';
+	std::cout << std::boolalpha;
+	for (const auto& field : fields)
+	{
+		const Value value = field.read(health);
+		std::cout << field.name << ": ";
+		if (const auto* number = value.getIf<double>())
+		{
+			std::cout << *number;
+			if (field.range)
+			{
+				std::cout << " [" << field.range->minimum << ", " << field.range->maximum << ']';
+			}
+			std::cout << '\n';
+		}
+		else if (const auto* boolean = value.getIf<bool>())
+		{
+			std::cout << *boolean << '\n';
+			std::cout << "  write(true): " << field.write(health, Value::boolean(true)) << '\n';
+			std::cout << "  write(1.0): " << field.write(health, Value::real(1.0)) << '\n';
+			std::cout << "  remains true: " << (field.read(health) == Value::boolean(true)) << '\n';
+		}
 	}
 
 	return 0;
