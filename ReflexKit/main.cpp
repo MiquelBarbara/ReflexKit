@@ -1,6 +1,7 @@
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -26,6 +27,8 @@ struct Health
 	float maximum = 100.0f;
 	REFLECT_FIELD()
 	bool invulnerable = false;
+	REFLECT_FIELD()
+	std::string displayName = "Player";
 };
 
 struct FloatRange
@@ -46,29 +49,31 @@ template<auto Member>
 constexpr Field reflect(const char* name, std::optional<FloatRange> range)
 {
 	using T = std::remove_cvref_t<decltype(std::declval<Health&>().*Member)>;
-	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, float>);
+	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, float> || std::is_same_v<T, std::string>);
 
 	return {
 		name,
 		[](const Health& health) -> Value {
 			if constexpr (std::is_same_v<T, bool>)
 				return Value::boolean(health.*Member);
-			else
+			else if constexpr (std::is_same_v<T, float>)
 				return Value::real(health.*Member);
+			else
+				return Value::string(health.*Member);
 		},
 		[](Health& health, const Value& value) -> bool {
-			if constexpr (std::is_same_v<T, bool>)
-			{
-				const auto* boolean = value.getIf<bool>();
-				if (!boolean) return false;
-				health.*Member = *boolean;
-			}
-			else
+			if constexpr (std::is_same_v<T, float>)
 			{
 				const auto* number = value.getIf<double>();
 				constexpr double limit = std::numeric_limits<float>::max();
 				if (!number || !(*number >= -limit && *number <= limit)) return false;
 				health.*Member = static_cast<float>(*number);
+			}
+			else
+			{
+				const auto* typedValue = value.getIf<T>();
+				if (!typedValue) return false;
+				health.*Member = *typedValue;
 			}
 			return true;
 		},
@@ -101,6 +106,13 @@ int main()
 			std::cout << "  write(true): " << field.write(health, Value::boolean(true)) << '\n';
 			std::cout << "  write(1.0): " << field.write(health, Value::real(1.0)) << '\n';
 			std::cout << "  remains true: " << (field.read(health) == Value::boolean(true)) << '\n';
+		}
+		else if (const auto* text = value.getIf<std::string>())
+		{
+			std::cout << *text << '\n';
+			std::cout << "  write(Boss): " << field.write(health, Value::string("Boss")) << '\n';
+			std::cout << "  write(true): " << field.write(health, Value::boolean(true)) << '\n';
+			std::cout << "  remains Boss: " << (field.read(health) == Value::string("Boss")) << '\n';
 		}
 	}
 
