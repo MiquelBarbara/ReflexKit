@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -29,6 +30,8 @@ struct Health
 	bool invulnerable = false;
 	REFLECT_FIELD()
 	std::string displayName = "Player";
+	REFLECT_FIELD()
+	int armor = 10;
 };
 
 struct FloatRange
@@ -49,17 +52,28 @@ template<auto Member>
 constexpr Field reflect(const char* name, std::optional<FloatRange> range)
 {
 	using T = std::remove_cvref_t<decltype(std::declval<Health&>().*Member)>;
-	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, float> || std::is_same_v<T, std::string>);
+	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, float>
+		|| std::is_same_v<T, int> || std::is_same_v<T, std::string>);
 
 	return {
 		name,
 		[](const Health& health) -> Value {
 			if constexpr (std::is_same_v<T, bool>)
+			{
 				return Value::boolean(health.*Member);
+			}
 			else if constexpr (std::is_same_v<T, float>)
+			{
 				return Value::real(health.*Member);
+			}
+			else if constexpr (std::is_same_v<T, int>)
+			{
+				return Value::signedInteger(health.*Member);
+			}
 			else
+			{
 				return Value::string(health.*Member);
+			}
 		},
 		[](Health& health, const Value& value) -> bool {
 			if constexpr (std::is_same_v<T, float>)
@@ -68,6 +82,12 @@ constexpr Field reflect(const char* name, std::optional<FloatRange> range)
 				constexpr double limit = std::numeric_limits<float>::max();
 				if (!number || !(*number >= -limit && *number <= limit)) return false;
 				health.*Member = static_cast<float>(*number);
+			}
+			else if constexpr (std::is_same_v<T, int>)
+			{
+				const auto* integer = value.getIf<std::int64_t>();
+				if (!integer || !std::in_range<T>(*integer)) return false;
+				health.*Member = static_cast<T>(*integer);
 			}
 			else
 			{
@@ -113,6 +133,17 @@ int main()
 			std::cout << "  write(Boss): " << field.write(health, Value::string("Boss")) << '\n';
 			std::cout << "  write(true): " << field.write(health, Value::boolean(true)) << '\n';
 			std::cout << "  remains Boss: " << (field.read(health) == Value::string("Boss")) << '\n';
+		}
+		else if (const auto* integer = value.getIf<std::int64_t>())
+		{
+			std::cout << *integer << '\n';
+			std::cout << "  write(20): " << field.write(health, Value::signedInteger(20)) << '\n';
+			std::cout << "  write(true): " << field.write(health, Value::boolean(true)) << '\n';
+			std::cout << "  remains 20: " << (field.read(health) == Value::signedInteger(20)) << '\n';
+		}
+		else
+		{
+			std::cout << "(unknown type)\n";
 		}
 	}
 
