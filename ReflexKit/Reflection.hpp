@@ -448,21 +448,6 @@ private:
 	bool m_writable;
 };
 
-template<class Owner>
-struct Field
-{
-	using OwnerType = Owner;
-
-	const char* name;
-	Value::Type valueType;
-	Value (*read)(const Owner&);
-	bool (*write)(Owner&, const Value&);
-	FieldMetadata metadata;
-	std::span<const EnumOption> enumOptions;
-	const TypeDescriptor& (*nestedType)() = nullptr;
-	std::optional<InstanceRef> (*nestedObject)(InstanceRef) = nullptr;
-};
-
 struct FieldInfo
 {
 	std::string_view name;
@@ -534,53 +519,27 @@ struct ValueAdapter<T>
 	}
 };
 
-template<auto& Fields, std::size_t Index>
-constexpr FieldInfo describeField()
+template<class Owner, auto Member>
+constexpr FieldInfo reflect(const char* name, FieldMetadata metadata)
 {
-	const auto& field = Fields[Index];
-	using Owner = typename std::remove_cvref_t<decltype(field)>::OwnerType;
-	return {
-		field.name,
-		field.valueType,
-		field.metadata,
-		field.enumOptions,
+	using T = std::remove_cvref_t<decltype(std::declval<Owner&>().*Member)>;
+	FieldInfo field{
+		name,
+		ValueAdapter<T>::valueType(),
+		metadata,
+		EnumMetadata<T>::options,
 		[](InstanceRef object) -> std::optional<Value> {
 			const auto* owner = object.get<const Owner>();
 			if (!owner)
 			{
 				return std::nullopt;
 			}
-			return Fields[Index].read(*owner);
+			return ValueAdapter<T>::read(owner->*Member);
 		},
 		[](InstanceRef object, const Value& value) {
 			auto* owner = object.get<Owner>();
-			return owner && Fields[Index].write(*owner, value);
+			return owner && ValueAdapter<T>::write(owner->*Member, value);
 		},
-		field.nestedType,
-		field.nestedObject,
-	};
-}
-
-template<auto& Fields>
-constexpr auto describeFields()
-{
-	constexpr std::size_t count = std::tuple_size_v<std::remove_cvref_t<decltype(Fields)>>;
-	return []<std::size_t... Indices>(std::index_sequence<Indices...>) {
-		return std::array<FieldInfo, sizeof...(Indices)>{describeField<Fields, Indices>()...};
-	}(std::make_index_sequence<count>{});
-}
-
-template<class Owner, auto Member>
-constexpr Field<Owner> reflect(const char* name, FieldMetadata metadata)
-{
-	using T = std::remove_cvref_t<decltype(std::declval<Owner&>().*Member)>;
-	Field<Owner> field{
-		name,
-		ValueAdapter<T>::valueType(),
-		[](const Owner& owner) { return ValueAdapter<T>::read(owner.*Member); },
-		[](Owner& owner, const Value& value) { return ValueAdapter<T>::write(owner.*Member, value); },
-		metadata,
-		EnumMetadata<T>::options,
 	};
 	if constexpr (ReflectedRecord<T>)
 	{

@@ -280,6 +280,15 @@ bool editAreaSpawner(const ReflectionRegistry& registry)
 	}
 
 	const Value patch = Value::object({{"radius", Value::real(7.0)}});
+	const auto readOnly = InstanceRef::from(std::as_const(spawner));
+	const auto readOnlyChild = spawn->nestedObject(readOnly);
+	if (!readOnlyChild || radius->read(*readOnlyChild) != Value::real(6.0)
+		|| radius->write(*readOnlyChild, Value::real(9.0))
+		|| maxActive->write(readOnly, Value::signedInteger(1))
+		|| maxActive->read(*child) || maxActive->write(*child, Value::signedInteger(1)))
+	{
+		return false;
+	}
 	if (!writeInspectorField(*type, *spawn, instance, patch) || spawner.spawn.radius != 7.0f || !spawner.spawn.enabled)
 	{
 		return false;

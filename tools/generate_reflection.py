@@ -184,13 +184,12 @@ def generate_module(module, register, reflection_header, metadata_headers, outpu
             declarations.append(f'    reflect<{name}, &{name}::{field}>("{field}", {metadata}),')
         field_tables.append("\n".join([
             *metadata_values,
-            f"constexpr std::array<Field<{name}>, {len(declarations)}> {name}Fields = {{{{",
+            f"constexpr std::array<FieldInfo, {len(declarations)}> {name}Fields = {{{{",
             *declarations,
             "}};",
-            f"constexpr auto {name}FieldInfo = describeFields<{name}Fields>();",
             f"const TypeDescriptor& ReflectedType<{name}>::descriptor()",
             "{",
-            f'    static const auto type = describeType<{name}, {name}FieldInfo>("{name}");',
+            f'    static const auto type = describeType<{name}, {name}Fields>("{name}");',
             "    return type;",
             "}",
         ]))
