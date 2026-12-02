@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../ReflectionAnnotations.h"
+#include "../../Reflection.hpp"
 
-REFLECT_COMPONENT()
+REFLECT_TYPE()
 struct AudioSource
 {
 	REFLECT_FIELD(Range(0.0f, 1.0f))

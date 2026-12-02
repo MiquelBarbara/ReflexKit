@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../ReflectionAnnotations.h"
+#include "../../Reflection.hpp"
 
-REFLECT_COMPONENT()
+REFLECT_TYPE()
 struct Movement
 {
 	REFLECT_FIELD(Range(0.0f, 20.0f))

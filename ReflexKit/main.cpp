@@ -1,5 +1,16 @@
-#include "BuiltInReflection.h"
-#include "ReflectionRegistry.h"
+#include "Reflection.hpp"
+#include "metadata/AssetFilter.h"
+#include "metadata/Category.h"
+#include "metadata/Id.h"
+#include "metadata/Label.h"
+#include "metadata/Range.h"
+#include "metadata/ReadOnly.h"
+#include "metadata/Step.h"
+#include "metadata/Suffix.h"
+#include "metadata/Tooltip.h"
+#include "metadata/Units.h"
+#include "metadata/VisibleIf.h"
+#include "modules/Assets/TextureImportSettings.h"
 #include "modules/Gameplay/Health.h"
 #include "modules/Physics/Movement.h"
 
@@ -9,6 +20,8 @@
 #include <string>
 #include <string_view>
 #include <variant>
+
+namespace metadata = ReflectionMetadata;
 
 std::string_view inspectorControl(const FieldInfo& field)
 {
@@ -20,7 +33,7 @@ std::string_view inspectorControl(const FieldInfo& field)
 	case Value::Type::Boolean: return "Checkbox";
 	case Value::Type::SignedInteger: return "Signed integer input";
 	case Value::Type::UnsignedInteger: return "Unsigned integer input";
-	case Value::Type::Real: return field.range ? "Slider" : "Number input";
+	case Value::Type::Real: return field.metadata.get<metadata::Range>() ? "Slider" : "Number input";
 	case Value::Type::String: return "Text input";
 	case Value::Type::Null:
 	case Value::Type::Object:
@@ -30,15 +43,17 @@ std::string_view inspectorControl(const FieldInfo& field)
 	return "Unknown control";
 }
 
-void printInspector(const ComponentDescriptor& component)
+void printInspector(const TypeDescriptor& type)
 {
-	std::cout << component.name << '\n';
-	for (const auto& field : component.fields)
+	std::cout << type.name << '\n';
+	for (const auto& field : type.fields)
 	{
-		std::cout << "  " << field.name << ": " << inspectorControl(field);
-		if (field.valueType == Value::Type::Real && field.range)
+		const auto& options = field.metadata;
+		const auto* label = options.get<metadata::Label>();
+		std::cout << "  " << (label ? label->text : field.name) << ": " << inspectorControl(field);
+		if (const auto* range = options.get<metadata::Range>(); field.valueType == Value::Type::Real && range)
 		{
-			std::cout << " [" << field.range->minimum << ", " << field.range->maximum << ']';
+			std::cout << " [" << range->minimum << ", " << range->maximum << ']';
 		}
 		else if (!field.enumOptions.empty())
 		{
@@ -50,8 +65,77 @@ void printInspector(const ComponentDescriptor& component)
 			}
 			std::cout << ']';
 		}
+		if (const auto* category = options.get<metadata::Category>())
+			std::cout << " (category: " << category->name << ')';
+		if (const auto* tooltip = options.get<metadata::Tooltip>())
+			std::cout << " (tooltip: " << tooltip->text << ')';
+		if (const auto* step = options.get<metadata::Step>())
+			std::cout << " (step: " << step->increment << ')';
+		if (const auto* units = options.get<metadata::Units>())
+			std::cout << " (units: " << units->symbol << ')';
+		if (const auto* suffix = options.get<metadata::Suffix>())
+			std::cout << " (suffix: " << suffix->text << ')';
+		if (const auto* filter = options.get<metadata::AssetFilter>())
+			std::cout << " (asset: " << filter->assetType << ')';
+		if (const auto* condition = options.get<metadata::VisibleIf>())
+			std::cout << " (visible if " << condition->fieldName << " = " << condition->enumOption << ')';
+		if (options.get<metadata::ReadOnly>())
+			std::cout << " (read-only)";
+		if (options.get<metadata::Id>())
+			std::cout << " (id: " << metadata::persistentFieldId(field) << ')';
 		std::cout << '\n';
 	}
+}
+
+bool isInspectorFieldVisible(const TypeDescriptor& type, const FieldInfo& field, InstanceRef object)
+{
+	const auto* condition = field.metadata.get<metadata::VisibleIf>();
+	if (!condition)
+		return true;
+	const auto controller = std::ranges::find(type.fields, condition->fieldName, &FieldInfo::name);
+	if (controller == type.fields.end())
+		return false;
+	const auto option = std::ranges::find(controller->enumOptions, condition->enumOption, &EnumOption::name);
+	return option != controller->enumOptions.end() && controller->read(object) == enumValue(option->number);
+}
+
+bool writeInspectorField(const TypeDescriptor& type, const FieldInfo& field, InstanceRef object, const Value& value)
+{
+	return !field.metadata.get<metadata::ReadOnly>() && isInspectorFieldVisible(type, field, object)
+		&& field.write(object, value);
+}
+
+bool editTextureImportSettings(const ReflectionRegistry& registry)
+{
+	const auto* type = registry.findType("TextureImportSettings");
+	if (!type)
+		return false;
+	const auto filter = std::ranges::find(type->fields, "filter", &FieldInfo::name);
+	const auto anisotropy = std::ranges::find(type->fields, "maxAnisotropy", &FieldInfo::name);
+	const auto sourceWidth = std::ranges::find(type->fields, "sourceWidth", &FieldInfo::name);
+	if (filter == type->fields.end() || anisotropy == type->fields.end() || sourceWidth == type->fields.end())
+		return false;
+
+	TextureImportSettings settings{};
+	const auto settingsRef = InstanceRef::from(settings);
+	const Value linear = enumValue(enumNumber(TextureFilter::Linear));
+	const Value nearest = enumValue(enumNumber(TextureFilter::Nearest));
+	if (filter->read(settingsRef) != linear || !writeInspectorField(*type, *filter, settingsRef, nearest)
+		|| filter->read(settingsRef) != nearest || settings.filter != TextureFilter::Nearest)
+		return false;
+
+	std::cout << "TextureImportSettings.filter: Linear -> Nearest\n";
+	const bool visibleBefore = isInspectorFieldVisible(*type, *anisotropy, settingsRef);
+	const Value anisotropic = enumValue(enumNumber(TextureFilter::Anisotropic));
+	if (!writeInspectorField(*type, *filter, settingsRef, anisotropic))
+		return false;
+	const bool visibleAfter = isInspectorFieldVisible(*type, *anisotropy, settingsRef);
+	const bool rejectedWidth = !writeInspectorField(*type, *sourceWidth, settingsRef, Value::unsignedInteger(2048));
+	std::cout << "TextureImportSettings.maxAnisotropy visible: " << visibleBefore << " -> " << visibleAfter << '\n';
+	std::cout << "TextureImportSettings.sourceWidth edit rejected: " << rejectedWidth << '\n';
+	if (visibleBefore || !visibleAfter || !rejectedWidth || settings.sourceWidth != 1024)
+		return false;
+	return true;
 }
 
 int main()
@@ -60,8 +144,8 @@ int main()
 	registerBuiltInReflection(registry);
 
 	Health health{};
-	const auto healthRef = ComponentRef::from(health);
-	const auto* healthDescriptor = registry.findComponent("Health");
+	const auto healthRef = InstanceRef::from(health);
+	const auto* healthDescriptor = registry.findType("Health");
 	if (!healthDescriptor)
 	{
 		std::cerr << "Health is missing from the registry\n";
@@ -100,9 +184,9 @@ int main()
 		else if (const auto* number = value.getIf<double>())
 		{
 			std::cout << *number;
-			if (field.range)
+			if (const auto* range = field.metadata.get<metadata::Range>())
 			{
-				std::cout << " [" << field.range->minimum << ", " << field.range->maximum << ']';
+				std::cout << " [" << range->minimum << ", " << range->maximum << ']';
 			}
 			std::cout << '\n';
 		}
@@ -141,27 +225,27 @@ int main()
 		}
 	}
 
-	const auto* component = registry.findComponent("Movement");
-	if (!component)
+	const auto* movementType = registry.findType("Movement");
+	if (!movementType)
 	{
 		std::cerr << "Movement is missing from the registry\n";
 		return 1;
 	}
 
 	std::cout << "\nInspector controls\n";
-	for (const auto& descriptor : registry.components())
+	for (const auto& descriptor : registry.types())
 		printInspector(descriptor);
-	std::cout << "Missing: " << (registry.findComponent("Missing") == nullptr ? "not found" : "found") << '\n';
+	std::cout << "Missing: " << (registry.findType("Missing") == nullptr ? "not found" : "found") << '\n';
 
-	const auto speed = std::ranges::find(component->fields, "speed", &FieldInfo::name);
-	if (speed == component->fields.end())
+	const auto speed = std::ranges::find(movementType->fields, "speed", &FieldInfo::name);
+	if (speed == movementType->fields.end())
 	{
 		std::cerr << "Movement.speed is missing from the registry\n";
 		return 1;
 	}
 
 	Movement movement{};
-	const auto movementRef = ComponentRef::from(movement);
+	const auto movementRef = InstanceRef::from(movement);
 	const auto before = speed->read(movementRef);
 	const bool wroteSpeed = speed->write(movementRef, Value::real(8.0));
 	const auto after = speed->read(movementRef);
@@ -174,6 +258,12 @@ int main()
 		std::cout << "Movement.speed: " << *initialSpeed << " -> " << *updatedSpeed << '\n';
 	std::cout << "Rejected Health read: " << rejectedHealthRead << '\n';
 	std::cout << "Rejected Health write: " << rejectedHealthWrite << '\n';
+
+	if (!editTextureImportSettings(registry))
+	{
+		std::cerr << "Unable to edit TextureImportSettings.filter through reflection\n";
+		return 1;
+	}
 
 	return initialSpeed && *initialSpeed == 5.0 && wroteSpeed && updatedSpeed && *updatedSpeed == 8.0
 		&& rejectedHealthRead && rejectedHealthWrite ? 0 : 1;

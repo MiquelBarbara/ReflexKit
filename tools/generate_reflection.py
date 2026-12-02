@@ -43,9 +43,43 @@ def generate_enum(source, lines, declaration_index):
     raise ValueError(f"{source}:{declaration_index + 1}: falta '}};' para cerrar {name}")
 
 
-def scan_source(source, components, enum_metadata):
+def discover_metadata(sources):
+    metadata = {}
+    for source in sources:
+        lines = source.read_text(encoding="utf-8-sig").splitlines()
+        for index, line in enumerate(lines):
+            if line.strip() != "REFLECT_METADATA()":
+                continue
+            declaration = lines[index + 1].strip() if index + 1 < len(lines) else ""
+            match = re.match(r"(?:struct|class)\s+([A-Za-z_]\w*)\b", declaration)
+            if not match:
+                raise ValueError(f"{source}:{index + 1}: se esperaba un tipo tras REFLECT_METADATA()")
+            name = match[1]
+            if name in metadata:
+                raise ValueError(f"{source}:{index + 2}: metadato duplicado: {name}")
+            metadata[name] = source
+    return metadata
+
+
+def generate_metadata_catalog(metadata):
+    return "\n".join([
+        "#pragma once",
+        "",
+        "#include <array>",
+        "#include <string_view>",
+        "",
+        "namespace reflection_detail {",
+        f"inline constexpr std::array<std::string_view, {len(metadata)}> metadataNames = {{{{",
+        *(f'    "{name}",' for name in sorted(metadata)),
+        "}};",
+        "}",
+        "",
+    ])
+
+
+def scan_source(source, types, enum_metadata):
     lines = source.read_text(encoding="utf-8-sig").splitlines()
-    component = None
+    type_name = None
     reflected = False
 
     for index, line in enumerate(lines):
@@ -56,33 +90,26 @@ def scan_source(source, components, enum_metadata):
                 raise ValueError(f"{source}:{index + 1}: falta la declaración del enum")
             enum_metadata.append(generate_enum(source, lines, index + 1))
             reflected = True
-        elif marker == "REFLECT_COMPONENT()":
-            declaration = lines[index + 1].strip()
-            component = declaration.split()[1]
-            if component in components:
-                raise ValueError(f"{source}:{index + 2}: componente duplicado: {component}")
-            components[component] = []
+        elif marker == "REFLECT_TYPE()":
+            declaration = lines[index + 1].strip() if index + 1 < len(lines) else ""
+            match = re.match(r"(?:struct|class)\s+([A-Za-z_]\w*)\b", declaration)
+            if not match:
+                raise ValueError(f"{source}:{index + 1}: se esperaba un struct o class tras REFLECT_TYPE()")
+            type_name = match[1]
+            if type_name in types:
+                raise ValueError(f"{source}:{index + 2}: tipo reflejado duplicado: {type_name}")
+            types[type_name] = []
             reflected = True
         elif (
-            component is not None
+            type_name is not None
             and marker.startswith("REFLECT_FIELD(")
             and marker.endswith(")")
         ):
             declaration = lines[index + 1].strip()
             field = declaration.split("=", 1)[0].split()[-1]
             options = marker[len("REFLECT_FIELD("):-1].strip()
-            range_value = "std::nullopt"
 
-            if options:
-                if not options.startswith("Range(") or not options.endswith(")"):
-                    raise ValueError(f"Opción desconocida en {field}: {options}")
-
-                minimum, maximum = options[len("Range("):-1].split(",")
-                range_value = f"FloatRange{{{minimum.strip()}, {maximum.strip()}}}"
-
-            components[component].append(
-                f'    reflect<{component}, &{component}::{field}>("{field}", {range_value}),'
-            )
+            types[type_name].append((field, options))
 
     return reflected
 
@@ -91,17 +118,27 @@ def include_header(source, output_dir):
     return f'#include "{Path(relpath(source, output_dir)).as_posix()}"'
 
 
-def generate_module(sources, register, registry_header, output_dir):
-    components = {}
+def generate_module(sources, register, reflection_header, metadata_headers, output_dir):
+    types = {}
     enum_metadata = []
     reflected_headers = [
         source for source in sources
-        if scan_source(source, components, enum_metadata)
+        if scan_source(source, types, enum_metadata)
     ]
 
     field_tables = []
-    for name, declarations in components.items():
+    for name, fields in types.items():
+        metadata_values = []
+        declarations = []
+        for field, options in fields:
+            metadata = "FieldMetadata{}"
+            if options:
+                storage = f"{name}Metadata_{len(metadata_values)}"
+                metadata_values.append(f"constexpr auto {storage} = makeMetadataValues({options});")
+                metadata = f"FieldMetadata::from<{storage}>()"
+            declarations.append(f'    reflect<{name}, &{name}::{field}>("{field}", {metadata}),')
         field_tables.append("\n".join([
+            *metadata_values,
             f"constexpr std::array<Field<{name}>, {len(declarations)}> {name}Fields = {{{{",
             *declarations,
             "}};",
@@ -109,20 +146,23 @@ def generate_module(sources, register, registry_header, output_dir):
         ]))
 
     registry = "\n".join([
-        f"constexpr std::array<ComponentDescriptor, {len(components)}> componentDescriptors = {{{{",
-        *(f'    {{"{name}", {name}FieldInfo}},' for name in components),
+        f"constexpr std::array<TypeDescriptor, {len(types)}> typeDescriptors = {{{{",
+        *(f'    {{"{name}", {name}FieldInfo}},' for name in types),
         "}};",
     ])
     includes = "\n".join(
-        include_header(source, output_dir) for source in [registry_header, *reflected_headers]
+        include_header(source, output_dir) for source in [reflection_header, *metadata_headers, *reflected_headers]
     )
     module_access = "\n".join([
         f"void {register}(ReflectionRegistry& registry)",
         "{",
-        "    registry.registerComponents(componentDescriptors);",
+        "    registry.registerTypes(typeDescriptors);",
         "}",
     ])
-    return "\n\n".join([includes, *enum_metadata, *field_tables, registry, module_access]) + "\n"
+    metadata_namespace = ["using namespace ReflectionMetadata;"] if metadata_headers else []
+    return "\n\n".join([
+        includes, *metadata_namespace, *enum_metadata, *field_tables, registry, module_access,
+    ]) + "\n"
 
 
 def generate_bootstrap(registrations, header, output_dir):
@@ -139,37 +179,41 @@ def generate_bootstrap(registrations, header, output_dir):
     ])
 
 
+def read_header_manifest(path):
+    return [Path(line).resolve() for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Generate C++ reflection for built-in modules.")
     parser.add_argument("--modules", required=True, type=Path)
     parser.add_argument("--headers", required=True, type=Path)
+    parser.add_argument("--metadata-headers", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
 
     modules_root = args.modules.resolve()
     output_dir = args.output_dir.resolve()
     modules = {}
-    for line in args.headers.read_text(encoding="utf-8-sig").splitlines():
-        if not line.strip():
-            continue
-        source = Path(line).resolve()
+    for source in read_header_manifest(args.headers):
         module = source.relative_to(modules_root).parts[0]
         modules.setdefault(module, []).append(source)
 
-    registry_header = modules_root.parent / "ReflectionRegistry.h"
+    reflection_header = modules_root.parent / "Reflection.hpp"
+    metadata = discover_metadata(read_header_manifest(args.metadata_headers))
+    metadata_headers = sorted(set(metadata.values()))
     registrations = []
-    outputs = {}
+    outputs = {"ReflectionMetadata.generated.hpp": generate_metadata_catalog(metadata)}
     for module, headers in sorted(modules.items()):
         register = "registerModule_" + re.sub(r"[^A-Za-z0-9]+", "_", module)
         if register in registrations:
             raise ValueError(f"Nombre de módulo ambiguo: {module}")
         registrations.append(register)
         outputs[f"{module}.reflection.generated.cpp"] = generate_module(
-            sorted(headers), register, registry_header, output_dir
+            sorted(headers), register, reflection_header, metadata_headers, output_dir
         )
 
     outputs["RegisterBuiltInReflection.generated.cpp"] = generate_bootstrap(
-        registrations, modules_root.parent / "BuiltInReflection.h", output_dir
+        registrations, reflection_header, output_dir
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, source in outputs.items():

@@ -8,19 +8,146 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <typeinfo>
 #include <utility>
 #include <variant>
+#include <vector>
+
+#include "ReflectionMetadata.generated.hpp"
 #include "Value.h"
 
-struct FloatRange
+#define REFLECT_TYPE()
+#define REFLECT_ENUM()
+#define REFLECT_METADATA()
+
+constexpr bool validFieldOptions(std::string_view options)
 {
-	float minimum;
-	float maximum;
+	const auto& names = reflection_detail::metadataNames;
+	const auto trim = [](std::string_view text) {
+		const auto first = text.find_first_not_of(' ');
+		return first == std::string_view::npos
+			? std::string_view{} : text.substr(first, text.find_last_not_of(' ') - first + 1);
+	};
+
+	options = trim(options);
+	while (!options.empty())
+	{
+		const auto firstParen = options.find('(');
+		if (firstParen == std::string_view::npos
+			|| std::ranges::find(names, trim(options.substr(0, firstParen))) == names.end())
+			return false;
+
+		std::size_t depth = 1;
+		bool quoted = false;
+		std::size_t index = firstParen + 1;
+		for (; index < options.size() && depth != 0; ++index)
+		{
+			const char character = options[index];
+			if (quoted && character == '\\' && index + 1 < options.size())
+			{
+				++index;
+			}
+			else if (character == '"')
+			{
+				quoted = !quoted;
+			}
+			else if (!quoted && character == '(')
+			{
+				++depth;
+			}
+			else if (!quoted && character == ')')
+			{
+				--depth;
+			}
+		}
+		if (depth != 0)
+			return false;
+
+		options = trim(options.substr(index));
+		if (options.empty())
+		{
+			return true;
+		}
+		if (options.front() != ',')
+		{
+			return false;
+		}
+		options = trim(options.substr(1));
+		if (options.empty())
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+#define REFLECT_FIELD(...)                                             \
+    static_assert(validFieldOptions("" #__VA_ARGS__),                   \
+                  "Opcion de reflexion desconocida: " #__VA_ARGS__);
+
+class FieldMetadata
+{
+public:
+	constexpr FieldMetadata() = default;
+
+	template<auto& Values>
+	static constexpr FieldMetadata from()
+	{
+		return FieldMetadata(entries<Values>);
+	}
+
+	template<class Option>
+	const Option* get() const noexcept
+	{
+		for (const auto& entry : m_entries)
+		{
+			if (*entry.type == typeid(Option))
+				return static_cast<const Option*>(entry.value);
+		}
+		return nullptr;
+	}
+
+private:
+	struct Entry
+	{
+		const std::type_info* type;
+		const void* value;
+	};
+
+	explicit constexpr FieldMetadata(std::span<const Entry> entries) : m_entries(entries)
+	{
+	}
+
+	template<auto& Values>
+	static constexpr auto entries = []<std::size_t... Indices>(std::index_sequence<Indices...>) {
+		using Tuple = std::remove_cvref_t<decltype(Values)>;
+		return std::array<Entry, sizeof...(Indices)>{
+			Entry{&typeid(std::tuple_element_t<Indices, Tuple>), std::addressof(std::get<Indices>(Values))}...,
+		};
+	}(std::make_index_sequence<std::tuple_size_v<std::remove_cvref_t<decltype(Values)>>>{});
+
+	std::span<const Entry> m_entries;
 };
+
+template<class T, class... Options>
+inline constexpr bool uniqueMetadataType = (0 + ... + (std::is_same_v<T, Options> ? 1 : 0)) == 1;
+
+template<class... Options>
+constexpr auto makeMetadataValues(Options... options)
+{
+	static_assert((uniqueMetadataType<Options, Options...> && ...), "Duplicate reflection metadata");
+	const auto validate = [](const auto& option) {
+		if constexpr (requires { option.validate(); })
+			option.validate();
+	};
+	(validate(options), ...);
+	return std::tuple{options...};
+}
 
 template<class T>
 using StoredInteger = std::conditional_t<std::is_signed_v<T>, std::int64_t, std::uint64_t>;
@@ -92,18 +219,18 @@ struct Field
 	Value::Type valueType;
 	Value (*read)(const Owner&);
 	bool (*write)(Owner&, const Value&);
-	std::optional<FloatRange> range;
+	FieldMetadata metadata;
 	std::span<const EnumOption> enumOptions;
 };
 
-// Borrowed reference. The component must outlive the reference and its use.
-class ComponentRef
+// Borrowed reference. The object must outlive the reference and its use.
+class InstanceRef
 {
 public:
 	template<class Owner>
-	static ComponentRef from(Owner& owner)
+	static InstanceRef from(Owner& owner)
 	{
-		return ComponentRef(std::addressof(owner), typeid(Owner));
+		return InstanceRef(std::addressof(owner), typeid(Owner));
 	}
 
 	template<class Owner>
@@ -113,7 +240,7 @@ public:
 	}
 
 private:
-	ComponentRef(void* object, const std::type_info& type)
+	InstanceRef(void* object, const std::type_info& type)
 		: m_object(object), m_type(&type)
 	{
 	}
@@ -126,13 +253,13 @@ struct FieldInfo
 {
 	std::string_view name;
 	Value::Type valueType;
-	std::optional<FloatRange> range;
+	FieldMetadata metadata;
 	std::span<const EnumOption> enumOptions;
-	std::optional<Value> (*read)(ComponentRef);
-	bool (*write)(ComponentRef, const Value&);
+	std::optional<Value> (*read)(InstanceRef);
+	bool (*write)(InstanceRef, const Value&);
 };
 
-struct ComponentDescriptor
+struct TypeDescriptor
 {
 	std::string_view name;
 	std::span<const FieldInfo> fields;
@@ -146,14 +273,14 @@ constexpr FieldInfo describeField()
 	return {
 		field.name,
 		field.valueType,
-		field.range,
+		field.metadata,
 		field.enumOptions,
-		[](ComponentRef object) -> std::optional<Value> {
+		[](InstanceRef object) -> std::optional<Value> {
 			const auto* owner = object.get<Owner>();
 			if (!owner) return std::nullopt;
 			return Fields[Index].read(*owner);
 		},
-		[](ComponentRef object, const Value& value) {
+		[](InstanceRef object, const Value& value) {
 			auto* owner = object.get<Owner>();
 			return owner && Fields[Index].write(*owner, value);
 		},
@@ -170,7 +297,7 @@ constexpr auto describeFields()
 }
 
 template<class Owner, auto Member>
-constexpr Field<Owner> reflect(const char* name, std::optional<FloatRange> range)
+constexpr Field<Owner> reflect(const char* name, FieldMetadata metadata)
 {
 	using T = std::remove_cvref_t<decltype(std::declval<Owner&>().*Member)>;
 	constexpr std::span<const EnumOption> enumOptions = EnumMetadata<T>::options;
@@ -238,7 +365,41 @@ constexpr Field<Owner> reflect(const char* name, std::optional<FloatRange> range
 			}
 			return true;
 		},
-		range,
+		metadata,
 		enumOptions,
 	};
 }
+
+class ReflectionRegistry
+{
+public:
+	// Registered field metadata must outlive the registry.
+	void registerTypes(std::span<const TypeDescriptor> descriptors)
+	{
+		for (std::size_t index = 0; index < descriptors.size(); ++index)
+		{
+			const auto name = descriptors[index].name;
+			const auto previous = descriptors.first(index);
+			if (findType(name) || std::ranges::find(previous, name, &TypeDescriptor::name) != previous.end())
+				throw std::logic_error("Already registered type: " + std::string(name));
+		}
+		m_types.insert(m_types.end(), descriptors.begin(), descriptors.end());
+	}
+
+	// Register all modules before retaining pointers or spans returned by lookups.
+	const TypeDescriptor* findType(std::string_view name) const
+	{
+		const auto descriptor = std::ranges::find(m_types, name, &TypeDescriptor::name);
+		return descriptor == m_types.end() ? nullptr : &*descriptor;
+	}
+
+	std::span<const TypeDescriptor> types() const
+	{
+		return m_types;
+	}
+
+private:
+	std::vector<TypeDescriptor> m_types;
+};
+
+void registerBuiltInReflection(ReflectionRegistry& registry);

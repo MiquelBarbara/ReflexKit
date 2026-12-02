@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../../ReflectionAnnotations.h"
+#include "../../../Reflection.hpp"
 
-REFLECT_COMPONENT()
+REFLECT_TYPE()
 struct SphereCollider
 {
 	REFLECT_FIELD(Range(0.1f, 10.0f))

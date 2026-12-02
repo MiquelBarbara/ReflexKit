@@ -141,9 +141,16 @@
   <PropertyGroup>
     <ReflectionOutputDir>$(IntDir)reflection\</ReflectionOutputDir>
     <ReflectionManifest>$(ReflectionOutputDir)headers.txt</ReflectionManifest>
+    <ReflectionMetadataManifest>$(ReflectionOutputDir)metadata.txt</ReflectionMetadataManifest>
+    <ReflectionMetadataCatalog>$(ReflectionOutputDir)ReflectionMetadata.generated.hpp</ReflectionMetadataCatalog>
     <ReflectionStamp>$(ReflectionOutputDir)reflection.stamp</ReflectionStamp>
     <CustomBuildBeforeTargets>ClCompile</CustomBuildBeforeTargets>
   </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(ReflectionOutputDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ReflectionHeader Include="modules\**\*.h" Exclude="modules\*.h">
       <ModuleName>$([System.Text.RegularExpressions.Regex]::Replace('%(RecursiveDir)', '^([^\\/]+)[\\/].*$', '$1'))</ModuleName>
@@ -151,15 +158,13 @@
     <ReflectionModule Include="@(ReflectionHeader->'%(ModuleName)'->Distinct())" />
     <ReflectionSource Include="@(ReflectionModule->'$(ReflectionOutputDir)%(Identity).reflection.generated.cpp');$(ReflectionOutputDir)RegisterBuiltInReflection.generated.cpp" />
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="ReflectionRegistry.cpp" />
     <ClCompile Include="@(ReflectionSource)" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="BuiltInReflection.h" />
-    <ClInclude Include="Reflection.h" />
-    <ClInclude Include="ReflectionAnnotations.h" />
-    <ClInclude Include="ReflectionRegistry.h" />
+    <ClInclude Include="Reflection.hpp" />
     <ClInclude Include="Value.h" />
+    <ReflectionMetadataHeader Include="metadata\*.h" />
+    <ClInclude Include="@(ReflectionMetadataHeader)" />
     <ClInclude Include="@(ReflectionHeader)" />
   </ItemGroup>
   <Import Project="ReflectionPython.props.user" Condition="Exists('ReflectionPython.props.user')" />
@@ -169,8 +174,8 @@
   </PropertyGroup>
   <ItemGroup>
     <CustomBuild Include="..\tools\generate_reflection.py">
-      <Command>$(ReflectionPythonCommand) "%(FullPath)" --modules "$(MSBuildProjectDirectory)\modules" --headers "$(ReflectionManifest)" --output-dir "$(ReflectionOutputDir)."</Command>
-      <AdditionalInputs>$(ReflectionManifest);@(ReflectionHeader->'%(FullPath)')</AdditionalInputs>
+      <Command>$(ReflectionPythonCommand) "%(FullPath)" --modules "$(MSBuildProjectDirectory)\modules" --headers "$(ReflectionManifest)" --metadata-headers "$(ReflectionMetadataManifest)" --output-dir "$(ReflectionOutputDir)."</Command>
+      <AdditionalInputs>$(ReflectionManifest);$(ReflectionMetadataManifest);@(ReflectionHeader->'%(FullPath)');@(ReflectionMetadataHeader->'%(FullPath)')</AdditionalInputs>
       <Outputs>$(ReflectionStamp)</Outputs>
       <Message>Generando reflexion de los modulos...</Message>
       <LinkObjects>false</LinkObjects>
@@ -179,8 +184,9 @@
   <Target Name="PrepareReflectionGeneration" BeforeTargets="CustomBuild">
     <MakeDir Directories="$(ReflectionOutputDir)" />
     <WriteLinesToFile File="$(ReflectionManifest)" Lines="@(ReflectionHeader->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(ReflectionMetadataManifest)" Lines="@(ReflectionMetadataHeader->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
-      <MissingReflectionSource Include="@(ReflectionSource)" Condition="!Exists('%(Identity)')" />
+      <MissingReflectionSource Include="@(ReflectionSource);$(ReflectionMetadataCatalog)" Condition="!Exists('%(Identity)')" />
     </ItemGroup>
     <Delete Files="$(ReflectionStamp)" Condition="'@(MissingReflectionSource)' != ''" />
   </Target>

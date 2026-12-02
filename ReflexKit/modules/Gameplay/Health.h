@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../ReflectionAnnotations.h"
+#include "../../Reflection.hpp"
 
 #include <cstdint>
 #include <string>
@@ -13,7 +13,7 @@ enum class HealthState : std::uint8_t
 	Dead = 5,
 };
 
-REFLECT_COMPONENT()
+REFLECT_TYPE()
 struct Health
 {
 	REFLECT_FIELD(Range(0.0f, 100.0f))
