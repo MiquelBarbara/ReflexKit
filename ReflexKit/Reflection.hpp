@@ -320,25 +320,33 @@ struct ValueAdapter<std::vector<T>>
 
 	static bool write(std::vector<T>& destination, const Value& value)
 	{
-		const auto* elements = value.getIf<Value::Array>();
-		if (!elements || elements->size() > destination.max_size())
+		if constexpr (requires { T{}; })
 		{
-			return false;
-		}
-
-		std::vector<T> replacement;
-		replacement.reserve(elements->size());
-		for (const auto& element : *elements)
-		{
-			T converted{};
-			if (!ValueAdapter<T>::write(converted, element))
+			const auto* elements = value.getIf<Value::Array>();
+			if (!elements || elements->size() > destination.max_size())
 			{
 				return false;
 			}
-			replacement.push_back(std::move(converted));
+
+			std::vector<T> replacement;
+			replacement.reserve(elements->size());
+			for (const auto& element : *elements)
+			{
+				T converted{};
+				if (!ValueAdapter<T>::write(converted, element))
+				{
+					return false;
+				}
+				replacement.push_back(std::move(converted));
+			}
+			destination.swap(replacement);
+			return true;
 		}
-		destination.swap(replacement);
-		return true;
+		else
+		{
+			static_assert(requires { T{}; }, "std::vector<T>: el elemento T debe poder construirse con T{} para escribir el vector.");
+			return false;
+		}
 	}
 };
 
@@ -361,27 +369,35 @@ struct ValueAdapter<std::map<std::string, T, Compare, Allocator>>
 
 	static bool write(Map& destination, const Value& value)
 	{
-		const auto* entries = value.getIf<Value::Object>();
-		if (!entries || entries->size() > destination.max_size())
+		if constexpr (requires { T{}; })
 		{
+			const auto* entries = value.getIf<Value::Object>();
+			if (!entries || entries->size() > destination.max_size())
+			{
+				return false;
+			}
+
+			Map replacement(destination.key_comp(), destination.get_allocator());
+			for (const auto& [key, entry] : *entries)
+			{
+				T converted{};
+				if (!ValueAdapter<T>::write(converted, entry))
+				{
+					return false;
+				}
+				if (!replacement.emplace(key, std::move(converted)).second)
+				{
+					return false;
+				}
+			}
+			destination.swap(replacement);
+			return true;
+		}
+		else
+		{
+			static_assert(requires { T{}; }, "std::map<std::string, T>: el valor T debe poder construirse con T{} para escribir el mapa.");
 			return false;
 		}
-
-		Map replacement(destination.key_comp(), destination.get_allocator());
-		for (const auto& [key, entry] : *entries)
-		{
-			T converted{};
-			if (!ValueAdapter<T>::write(converted, entry))
-			{
-				return false;
-			}
-			if (!replacement.emplace(key, std::move(converted)).second)
-			{
-				return false;
-			}
-		}
-		destination.swap(replacement);
-		return true;
 	}
 };
 
@@ -590,22 +606,7 @@ TypeDescriptor describeType(std::string_view name)
 class ReflectionRegistry
 {
 public:
-	// Registered field metadata must outlive the registry.
-	void registerTypes(std::span<const TypeDescriptor> descriptors)
-	{
-		for (std::size_t index = 0; index < descriptors.size(); ++index)
-		{
-			const auto name = descriptors[index].name;
-			const auto previous = descriptors.first(index);
-			if (findType(name) || std::ranges::find(previous, name, &TypeDescriptor::name) != previous.end())
-			{
-				throw std::logic_error("Already registered type: " + std::string(name));
-			}
-		}
-		m_types.insert(m_types.end(), descriptors.begin(), descriptors.end());
-	}
-
-	// Register all modules before retaining pointers or spans returned by lookups.
+	// Both query results borrow the static built-in descriptor table.
 	const TypeDescriptor* findType(std::string_view name) const
 	{
 		const auto descriptor = std::ranges::find(m_types, name, &TypeDescriptor::name);
@@ -618,9 +619,15 @@ public:
 	}
 
 private:
-	std::vector<TypeDescriptor> m_types;
+	friend ReflectionRegistry builtInReflection();
+
+	explicit ReflectionRegistry(std::span<const TypeDescriptor> types) : m_types(types)
+	{
+	}
+
+	std::span<const TypeDescriptor> m_types;
 };
 
-void registerBuiltInReflection(ReflectionRegistry& registry);
+ReflectionRegistry builtInReflection();
 
 #include "ReflectedTypes.generated.hpp"

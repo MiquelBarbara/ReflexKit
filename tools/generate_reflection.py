@@ -168,7 +168,7 @@ def generate_type_catalog(types):
     return "\n\n".join(["#pragma once", "\n".join(declarations), *entries]) + "\n"
 
 
-def generate_module(module, register, reflection_header, metadata_headers, output_dir):
+def generate_module(module, reflection_header, metadata_headers, output_dir):
     types, enum_metadata, reflected_headers = module
 
     field_tables = []
@@ -197,30 +197,22 @@ def generate_module(module, register, reflection_header, metadata_headers, outpu
     includes = "\n".join(
         include_header(source, output_dir) for source in [reflection_header, *metadata_headers, *reflected_headers]
     )
-    module_access = "\n".join([
-        f"void {register}(ReflectionRegistry& registry)",
-        "{",
-        f"    const std::array<TypeDescriptor, {len(types)}> typeDescriptors = {{{{",
-        *(f"        ReflectedType<{name}>::descriptor()," for name in types),
-        "    }};",
-        "    registry.registerTypes(typeDescriptors);",
-        "}",
-    ])
     metadata_namespace = ["using namespace ReflectionMetadata;"] if metadata_headers else []
     return "\n\n".join([
-        includes, *metadata_namespace, *enum_metadata, *field_tables, module_access,
+        includes, *metadata_namespace, *enum_metadata, *field_tables,
     ]) + "\n"
 
 
-def generate_bootstrap(registrations, header, output_dir):
+def generate_bootstrap(types, header, output_dir):
     return "\n".join([
         include_header(header, output_dir),
         "",
-        *(f"void {register}(ReflectionRegistry& registry);" for register in registrations),
-        "",
-        "void registerBuiltInReflection(ReflectionRegistry& registry)",
+        "ReflectionRegistry builtInReflection()",
         "{",
-        *(f"    {register}(registry);" for register in registrations),
+        f"    static const std::array<TypeDescriptor, {len(types)}> descriptors = {{{{",
+        *(f"        ReflectedType<{name}>::descriptor()," for name in types),
+        "    }};",
+        "    return ReflectionRegistry(descriptors);",
         "}",
         "",
     ])
@@ -248,7 +240,6 @@ def main():
     reflection_header = modules_root.parent / "Reflection.hpp"
     metadata = discover_metadata(read_header_manifest(args.metadata_headers))
     metadata_headers = sorted(set(metadata.values()))
-    registrations = []
     outputs = {"ReflectionMetadata.generated.hpp": generate_metadata_catalog(metadata)}
     all_types = {}
     for module, headers in sorted(modules.items()):
@@ -258,17 +249,13 @@ def main():
             if name in all_types:
                 raise ValueError(f"Tipo reflejado duplicado entre módulos: {name}")
             all_types[name] = type_info
-        register = "registerModule_" + re.sub(r"[^A-Za-z0-9]+", "_", module)
-        if register in registrations:
-            raise ValueError(f"Nombre de módulo ambiguo: {module}")
-        registrations.append(register)
         outputs[f"{module}.reflection.generated.cpp"] = generate_module(
-            module_data, register, reflection_header, metadata_headers, output_dir
+            module_data, reflection_header, metadata_headers, output_dir
         )
 
     outputs["ReflectedTypes.generated.hpp"] = generate_type_catalog(all_types)
     outputs["RegisterBuiltInReflection.generated.cpp"] = generate_bootstrap(
-        registrations, reflection_header, output_dir
+        all_types, reflection_header, output_dir
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, source in outputs.items():

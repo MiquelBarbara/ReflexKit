@@ -58,14 +58,13 @@ The generator discovers each option from its definition. The Inspector supplies 
 
 1. [The Visual Studio project](ReflexKit/ReflexKit.vcxproj) discovers module headers recursively and metadata headers under `metadata/`. It passes the file lists to [the Python generator](tools/generate_reflection.py) before C++ compilation.
 2. The generator writes one reflection `.cpp` per module, `ReflectionMetadata.generated.hpp` to validate option names, `ReflectedTypes.generated.hpp` to link descriptors across modules, and `RegisterBuiltInReflection.generated.cpp` to register the modules. These files live under `$(IntDir)\reflection` and are rebuilt when tracked inputs change or an output is missing.
-3. At startup, the application creates a `ReflectionRegistry` and calls `registerBuiltInReflection(registry)`. Consumers call `findType(name)` or iterate over `types()` to obtain descriptors. The registry implementation and typed accessors live in [Reflection.hpp](ReflexKit/Reflection.hpp).
+3. At startup, `builtInReflection()` returns a read-only registry over a static descriptor table initialized on first use. Pointers from `findType()` and spans from `types()` remain valid after the local registry goes out of scope, until program teardown. Consumers call `findType(name)` or iterate over `types()` to obtain descriptors. The registry implementation and typed accessors live in [Reflection.hpp](ReflexKit/Reflection.hpp).
 4. A field descriptor reads and writes [Value](ReflexKit/Value.h) objects using an `InstanceRef` borrowed from the actual object. The accessors accept compatible instances, including a reflected derived instance for an inherited field. `read()` returns `std::nullopt` for a mismatched instance, and `write()` returns `false` for a mismatched instance, a const instance, or an incompatible value.
 
 For example, the following code edits a `Movement` instance using the registered field name.
 
 ```cpp
-ReflectionRegistry registry;
-registerBuiltInReflection(registry);
+const auto registry = builtInReflection();
 
 Movement movement{};
 if (const auto* type = registry.findType("Movement"))

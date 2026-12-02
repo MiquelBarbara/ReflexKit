@@ -302,8 +302,7 @@ bool editAreaSpawner(const ReflectionRegistry& registry)
 
 int main()
 {
-	ReflectionRegistry registry;
-	registerBuiltInReflection(registry);
+	const auto registry = builtInReflection();
 
 	Health health{};
 	const auto healthRef = InstanceRef::from(health);
