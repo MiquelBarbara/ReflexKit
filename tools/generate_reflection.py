@@ -45,7 +45,7 @@ def main():
     source = Path(__file__).resolve().parents[1] / "ReflexKit" / "main.cpp"
     lines = source.read_text(encoding="utf-8-sig").splitlines()
     component = None
-    declarations = []
+    components = {}
     enum_metadata = []
 
     for index, line in enumerate(lines):
@@ -58,6 +58,7 @@ def main():
         elif marker == "REFLECT_COMPONENT()":
             declaration = lines[index + 1].strip()
             component = declaration.split()[1]
+            components[component] = []
         elif (
             component is not None
             and marker.startswith("REFLECT_FIELD(")
@@ -75,13 +76,20 @@ def main():
                 minimum, maximum = options[len("Range("):-1].split(",")
                 range_value = f"FloatRange{{{minimum.strip()}, {maximum.strip()}}}"
 
-            declarations.append(
-                f'    reflect<&{component}::{field}>("{field}", {range_value}),'
+            components[component].append(
+                f'    reflect<{component}, &{component}::{field}>("{field}", {range_value}),'
             )
 
+    field_tables = []
+    for name, declarations in components.items():
+        field_tables.append("\n".join([
+            f"constexpr Field<{name}> {name}Fields[] = {{",
+            *declarations,
+            "};",
+        ]))
+
+    generated = "\n\n".join([*enum_metadata, *field_tables])
     output = source.with_name("reflection.generated.h")
-    fields = "\n".join(["constexpr Field fields[] = {", *declarations, "};"])
-    generated = "\n\n".join([*enum_metadata, fields])
     output.write_text(generated + "\n", encoding="utf-8")
 
 if __name__ == "__main__":

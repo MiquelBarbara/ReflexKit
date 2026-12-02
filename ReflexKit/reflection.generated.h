@@ -6,12 +6,17 @@ template<> struct EnumMetadata<HealthState> {
     };
 };
 
-constexpr Field fields[] = {
-    reflect<&Health::current>("current", FloatRange{0.0f, 100.0f}),
-    reflect<&Health::maximum>("maximum", std::nullopt),
-    reflect<&Health::invulnerable>("invulnerable", std::nullopt),
-    reflect<&Health::displayName>("displayName", std::nullopt),
-    reflect<&Health::armor>("armor", std::nullopt),
-    reflect<&Health::lives>("lives", std::nullopt),
-    reflect<&Health::state>("state", std::nullopt),
+constexpr Field<Health> HealthFields[] = {
+    reflect<Health, &Health::current>("current", FloatRange{0.0f, 100.0f}),
+    reflect<Health, &Health::maximum>("maximum", std::nullopt),
+    reflect<Health, &Health::invulnerable>("invulnerable", std::nullopt),
+    reflect<Health, &Health::displayName>("displayName", std::nullopt),
+    reflect<Health, &Health::armor>("armor", std::nullopt),
+    reflect<Health, &Health::lives>("lives", std::nullopt),
+    reflect<Health, &Health::state>("state", std::nullopt),
+};
+
+constexpr Field<Movement> MovementFields[] = {
+    reflect<Movement, &Movement::speed>("speed", FloatRange{0.0f, 20.0f}),
+    reflect<Movement, &Movement::grounded>("grounded", std::nullopt),
 };

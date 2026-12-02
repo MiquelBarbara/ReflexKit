@@ -50,6 +50,16 @@ struct Health
 	HealthState state = HealthState::Alive;
 };
 
+REFLECT_COMPONENT()
+struct Movement
+{
+	REFLECT_FIELD(Range(0.0f, 20.0f))
+	float speed = 5.0f;
+
+	REFLECT_FIELD()
+	bool grounded = true;
+};
+
 struct FloatRange
 {
 	float minimum;
@@ -86,19 +96,20 @@ struct EnumMetadata
 	static constexpr std::span<const EnumOption> options{};
 };
 
+template<class Owner>
 struct Field
 {
 	const char* name;
-	Value (*read)(const Health&);
-	bool (*write)(Health&, const Value&);
+	Value (*read)(const Owner&);
+	bool (*write)(Owner&, const Value&);
 	std::optional<FloatRange> range;
 	std::span<const EnumOption> enumOptions;
 };
 
-template<auto Member>
-constexpr Field reflect(const char* name, std::optional<FloatRange> range)
+template<class Owner, auto Member>
+constexpr Field<Owner> reflect(const char* name, std::optional<FloatRange> range)
 {
-	using T = std::remove_cvref_t<decltype(std::declval<Health&>().*Member)>;
+	using T = std::remove_cvref_t<decltype(std::declval<Owner&>().*Member)>;
 	static_assert(std::is_same_v<T, bool> || std::is_same_v<T, float>
 		|| std::is_same_v<T, int> || std::is_same_v<T, unsigned int> || std::is_same_v<T, std::string>
 		|| std::is_enum_v<T>);
@@ -107,45 +118,45 @@ constexpr Field reflect(const char* name, std::optional<FloatRange> range)
 
 	return {
 		name,
-		[](const Health& health) -> Value {
+		[](const Owner& owner) -> Value {
 			if constexpr (std::is_same_v<T, bool>)
 			{
-				return Value::boolean(health.*Member);
+				return Value::boolean(owner.*Member);
 			}
 			else if constexpr (std::is_same_v<T, float>)
 			{
-				return Value::real(health.*Member);
+				return Value::real(owner.*Member);
 			}
 			else if constexpr (std::is_same_v<T, int>)
 			{
-				return Value::signedInteger(health.*Member);
+				return Value::signedInteger(owner.*Member);
 			}
 			else if constexpr (std::is_same_v<T, unsigned int>)
 			{
-				return Value::unsignedInteger(health.*Member);
+				return Value::unsignedInteger(owner.*Member);
 			}
 			else if constexpr (std::is_enum_v<T>)
 			{
-				return enumValue(enumNumber(health.*Member));
+				return enumValue(enumNumber(owner.*Member));
 			}
 			else
 			{
-				return Value::string(health.*Member);
+				return Value::string(owner.*Member);
 			}
 		},
-		[](Health& health, const Value& value) -> bool {
+		[](Owner& owner, const Value& value) -> bool {
 			if constexpr (std::is_same_v<T, float>)
 			{
 				const auto* number = value.getIf<double>();
 				constexpr double limit = std::numeric_limits<float>::max();
 				if (!number || !(*number >= -limit && *number <= limit)) return false;
-				health.*Member = static_cast<float>(*number);
+				owner.*Member = static_cast<float>(*number);
 			}
 			else if constexpr (std::is_same_v<T, int> || std::is_same_v<T, unsigned int>)
 			{
 				const auto* integer = value.getIf<StoredInteger<T>>();
 				if (!integer || !std::in_range<T>(*integer)) return false;
-				health.*Member = static_cast<T>(*integer);
+				owner.*Member = static_cast<T>(*integer);
 			}
 			else if constexpr (std::is_enum_v<T>)
 			{
@@ -156,13 +167,13 @@ constexpr Field reflect(const char* name, std::optional<FloatRange> range)
 				if (!std::ranges::any_of(EnumMetadata<T>::options, [&number](const EnumOption& option) {
 					return option.number == number;
 				})) return false;
-				health.*Member = static_cast<T>(static_cast<Underlying>(*integer));
+				owner.*Member = static_cast<T>(static_cast<Underlying>(*integer));
 			}
 			else
 			{
 				const auto* typedValue = value.getIf<T>();
 				if (!typedValue) return false;
-				health.*Member = *typedValue;
+				owner.*Member = *typedValue;
 			}
 			return true;
 		},
@@ -177,7 +188,7 @@ int main()
 {
 	Health health;
 	std::cout << std::boolalpha;
-	for (const auto& field : fields)
+	for (const auto& field : HealthFields)
 	{
 		const Value value = field.read(health);
 		std::cout << field.name << ": ";
@@ -240,6 +251,24 @@ int main()
 		else
 		{
 			std::cout << "(unknown type)\n";
+		}
+	}
+
+	Movement movement{};
+	std::cout << "\nMovement\n";
+	for (const auto& field : MovementFields)
+	{
+		const Value value = field.read(movement);
+		if (const auto* speed = value.getIf<double>())
+		{
+			std::cout << field.name << ": " << *speed << '\n';
+			std::cout << "  write(8): " << field.write(movement, Value::real(8.0)) << '\n';
+			const Value updated = field.read(movement);
+			std::cout << "  updated: " << *updated.getIf<double>() << '\n';
+		}
+		else if (const auto* grounded = value.getIf<bool>())
+		{
+			std::cout << field.name << ": " << *grounded << '\n';
 		}
 	}
 
