@@ -15,7 +15,9 @@ namespace ReflectionMetadata
 		constexpr void validate() const
 		{
 			if (!(minimum <= maximum))
+			{
 				throw std::invalid_argument("Range minimum must not exceed its maximum");
+			}
 		}
 	};
 }

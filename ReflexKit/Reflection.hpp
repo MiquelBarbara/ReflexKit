@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -40,7 +41,9 @@ constexpr bool validFieldOptions(std::string_view options)
 		const auto firstParen = options.find('(');
 		if (firstParen == std::string_view::npos
 			|| std::ranges::find(names, trim(options.substr(0, firstParen))) == names.end())
+		{
 			return false;
+		}
 
 		std::size_t depth = 1;
 		bool quoted = false;
@@ -66,7 +69,9 @@ constexpr bool validFieldOptions(std::string_view options)
 			}
 		}
 		if (depth != 0)
+		{
 			return false;
+		}
 
 		options = trim(options.substr(index));
 		if (options.empty())
@@ -107,7 +112,9 @@ public:
 		for (const auto& entry : m_entries)
 		{
 			if (*entry.type == typeid(Option))
+			{
 				return static_cast<const Option*>(entry.value);
+			}
 		}
 		return nullptr;
 	}
@@ -143,7 +150,9 @@ constexpr auto makeMetadataValues(Options... options)
 	static_assert((uniqueMetadataType<Options, Options...> && ...), "Duplicate reflection metadata");
 	const auto validate = [](const auto& option) {
 		if constexpr (requires { option.validate(); })
+		{
 			option.validate();
+		}
 	};
 	(validate(options), ...);
 	return std::tuple{options...};
@@ -169,7 +178,9 @@ constexpr EnumNumber enumNumber(Enum value)
 inline Value enumValue(const EnumNumber& number)
 {
 	if (const auto* signedNumber = std::get_if<std::int64_t>(&number))
+	{
 		return Value::signedInteger(*signedNumber);
+	}
 	return Value::unsignedInteger(std::get<std::uint64_t>(number));
 }
 
@@ -180,35 +191,199 @@ struct EnumMetadata
 };
 
 template<class T>
-constexpr Value::Type fieldValueType()
+struct ValueAdapter
 {
-	if constexpr (std::is_same_v<T, bool>)
+	static_assert(!std::is_enum_v<T> || !std::ranges::empty(EnumMetadata<T>::options),
+		"Marca la declaracion del enum con REFLECT_ENUM()");
+
+	static constexpr Value::Type valueType()
 	{
-		return Value::Type::Boolean;
+		if constexpr (std::is_same_v<T, bool>)
+		{
+			return Value::Type::Boolean;
+		}
+		else if constexpr (std::is_same_v<T, int>)
+		{
+			return Value::Type::SignedInteger;
+		}
+		else if constexpr (std::is_same_v<T, unsigned int>)
+		{
+			return Value::Type::UnsignedInteger;
+		}
+		else if constexpr (std::is_same_v<T, float>)
+		{
+			return Value::Type::Real;
+		}
+		else if constexpr (std::is_enum_v<T>)
+		{
+			return std::is_signed_v<std::underlying_type_t<T>>
+				? Value::Type::SignedInteger : Value::Type::UnsignedInteger;
+		}
+		else
+		{
+			static_assert(std::is_same_v<T, std::string>, "Unsupported reflected field type");
+			return Value::Type::String;
+		}
 	}
-	else if constexpr (std::is_same_v<T, int>)
+
+	static Value read(const T& value)
 	{
-		return Value::Type::SignedInteger;
+		if constexpr (std::is_same_v<T, bool>)
+		{
+			return Value::boolean(value);
+		}
+		else if constexpr (std::is_same_v<T, float>)
+		{
+			return Value::real(value);
+		}
+		else if constexpr (std::is_same_v<T, int>)
+		{
+			return Value::signedInteger(value);
+		}
+		else if constexpr (std::is_same_v<T, unsigned int>)
+		{
+			return Value::unsignedInteger(value);
+		}
+		else if constexpr (std::is_enum_v<T>)
+		{
+			return enumValue(enumNumber(value));
+		}
+		else
+		{
+			return Value::string(value);
+		}
 	}
-	else if constexpr (std::is_same_v<T, unsigned int>)
+
+	static bool write(T& destination, const Value& value)
 	{
-		return Value::Type::UnsignedInteger;
+		if constexpr (std::is_same_v<T, float>)
+		{
+			const auto* number = value.getIf<double>();
+			constexpr double limit = std::numeric_limits<float>::max();
+			if (!number || !(*number >= -limit && *number <= limit))
+			{
+				return false;
+			}
+			destination = static_cast<float>(*number);
+		}
+		else if constexpr (std::is_same_v<T, int> || std::is_same_v<T, unsigned int>)
+		{
+			const auto* integer = value.getIf<StoredInteger<T>>();
+			if (!integer || !std::in_range<T>(*integer))
+			{
+				return false;
+			}
+			destination = static_cast<T>(*integer);
+		}
+		else if constexpr (std::is_enum_v<T>)
+		{
+			using Underlying = std::underlying_type_t<T>;
+			const auto* integer = value.getIf<StoredInteger<Underlying>>();
+			if (!integer)
+			{
+				return false;
+			}
+			const EnumNumber number = *integer;
+			constexpr std::span<const EnumOption> options = EnumMetadata<T>::options;
+			if (std::ranges::find(options, number, &EnumOption::number) == options.end())
+			{
+				return false;
+			}
+			destination = static_cast<T>(static_cast<Underlying>(*integer));
+		}
+		else
+		{
+			const auto* typedValue = value.getIf<T>();
+			if (!typedValue)
+			{
+				return false;
+			}
+			destination = *typedValue;
+		}
+		return true;
 	}
-	else if constexpr (std::is_same_v<T, float>)
+};
+
+template<class T>
+struct ValueAdapter<std::vector<T>>
+{
+	static constexpr Value::Type valueType() { return Value::Type::Array; }
+
+	static Value read(const std::vector<T>& values)
 	{
-		return Value::Type::Real;
+		Value::Array elements;
+		elements.reserve(values.size());
+		for (const auto& value : values)
+			elements.push_back(ValueAdapter<T>::read(value));
+		return Value::array(std::move(elements));
 	}
-	else if constexpr (std::is_enum_v<T>)
+
+	static bool write(std::vector<T>& destination, const Value& value)
 	{
-		return std::is_signed_v<std::underlying_type_t<T>>
-			? Value::Type::SignedInteger : Value::Type::UnsignedInteger;
+		const auto* elements = value.getIf<Value::Array>();
+		if (!elements || elements->size() > destination.max_size())
+		{
+			return false;
+		}
+
+		std::vector<T> replacement;
+		replacement.reserve(elements->size());
+		for (const auto& element : *elements)
+		{
+			T converted{};
+			if (!ValueAdapter<T>::write(converted, element))
+			{
+				return false;
+			}
+			replacement.push_back(std::move(converted));
+		}
+		destination.swap(replacement);
+		return true;
 	}
-	else
+};
+
+template<class T, class Compare, class Allocator>
+struct ValueAdapter<std::map<std::string, T, Compare, Allocator>>
+{
+	using Map = std::map<std::string, T, Compare, Allocator>;
+
+	static constexpr Value::Type valueType() { return Value::Type::Object; }
+
+	static Value read(const Map& values)
 	{
-		static_assert(std::is_same_v<T, std::string>, "Unsupported reflected field type");
-		return Value::Type::String;
+		Value::Object entries;
+		for (const auto& [key, value] : values)
+		{
+			entries.emplace(key, ValueAdapter<T>::read(value));
+		}
+		return Value::object(std::move(entries));
 	}
-}
+
+	static bool write(Map& destination, const Value& value)
+	{
+		const auto* entries = value.getIf<Value::Object>();
+		if (!entries || entries->size() > destination.max_size())
+		{
+			return false;
+		}
+
+		Map replacement(destination.key_comp(), destination.get_allocator());
+		for (const auto& [key, entry] : *entries)
+		{
+			T converted{};
+			if (!ValueAdapter<T>::write(converted, entry))
+			{
+				return false;
+			}
+			if (!replacement.emplace(key, std::move(converted)).second)
+			{
+				return false;
+			}
+		}
+		destination.swap(replacement);
+		return true;
+	}
+};
 
 template<class Owner>
 struct Field
@@ -277,7 +452,10 @@ constexpr FieldInfo describeField()
 		field.enumOptions,
 		[](InstanceRef object) -> std::optional<Value> {
 			const auto* owner = object.get<Owner>();
-			if (!owner) return std::nullopt;
+			if (!owner)
+			{
+				return std::nullopt;
+			}
 			return Fields[Index].read(*owner);
 		},
 		[](InstanceRef object, const Value& value) {
@@ -300,73 +478,13 @@ template<class Owner, auto Member>
 constexpr Field<Owner> reflect(const char* name, FieldMetadata metadata)
 {
 	using T = std::remove_cvref_t<decltype(std::declval<Owner&>().*Member)>;
-	constexpr std::span<const EnumOption> enumOptions = EnumMetadata<T>::options;
-	static_assert(!std::is_enum_v<T> || !enumOptions.empty(), "Marca la declaracion del enum con REFLECT_ENUM()");
-
 	return {
 		name,
-		fieldValueType<T>(),
-		[](const Owner& owner) -> Value {
-			if constexpr (std::is_same_v<T, bool>)
-			{
-				return Value::boolean(owner.*Member);
-			}
-			else if constexpr (std::is_same_v<T, float>)
-			{
-				return Value::real(owner.*Member);
-			}
-			else if constexpr (std::is_same_v<T, int>)
-			{
-				return Value::signedInteger(owner.*Member);
-			}
-			else if constexpr (std::is_same_v<T, unsigned int>)
-			{
-				return Value::unsignedInteger(owner.*Member);
-			}
-			else if constexpr (std::is_enum_v<T>)
-			{
-				return enumValue(enumNumber(owner.*Member));
-			}
-			else
-			{
-				return Value::string(owner.*Member);
-			}
-		},
-		[](Owner& owner, const Value& value) -> bool {
-			if constexpr (std::is_same_v<T, float>)
-			{
-				const auto* number = value.getIf<double>();
-				constexpr double limit = std::numeric_limits<float>::max();
-				if (!number || !(*number >= -limit && *number <= limit)) return false;
-				owner.*Member = static_cast<float>(*number);
-			}
-			else if constexpr (std::is_same_v<T, int> || std::is_same_v<T, unsigned int>)
-			{
-				const auto* integer = value.getIf<StoredInteger<T>>();
-				if (!integer || !std::in_range<T>(*integer)) return false;
-				owner.*Member = static_cast<T>(*integer);
-			}
-			else if constexpr (std::is_enum_v<T>)
-			{
-				using Underlying = std::underlying_type_t<T>;
-				const auto* integer = value.getIf<StoredInteger<Underlying>>();
-				if (!integer) return false;
-				const EnumNumber number = *integer;
-				if (!std::ranges::any_of(EnumMetadata<T>::options, [&number](const EnumOption& option) {
-					return option.number == number;
-				})) return false;
-				owner.*Member = static_cast<T>(static_cast<Underlying>(*integer));
-			}
-			else
-			{
-				const auto* typedValue = value.getIf<T>();
-				if (!typedValue) return false;
-				owner.*Member = *typedValue;
-			}
-			return true;
-		},
+		ValueAdapter<T>::valueType(),
+		[](const Owner& owner) { return ValueAdapter<T>::read(owner.*Member); },
+		[](Owner& owner, const Value& value) { return ValueAdapter<T>::write(owner.*Member, value); },
 		metadata,
-		enumOptions,
+		EnumMetadata<T>::options,
 	};
 }
 
@@ -381,7 +499,9 @@ public:
 			const auto name = descriptors[index].name;
 			const auto previous = descriptors.first(index);
 			if (findType(name) || std::ranges::find(previous, name, &TypeDescriptor::name) != previous.end())
+			{
 				throw std::logic_error("Already registered type: " + std::string(name));
+			}
 		}
 		m_types.insert(m_types.end(), descriptors.begin(), descriptors.end());
 	}

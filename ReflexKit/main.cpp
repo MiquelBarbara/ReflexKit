@@ -13,6 +13,7 @@
 #include "modules/Assets/TextureImportSettings.h"
 #include "modules/Gameplay/Health.h"
 #include "modules/Physics/Movement.h"
+#include "modules/Rendering/LodSettings.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -20,13 +21,16 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 namespace metadata = ReflectionMetadata;
 
 std::string_view inspectorControl(const FieldInfo& field)
 {
 	if (!field.enumOptions.empty())
+	{
 		return "Dropdown";
+	}
 
 	switch (field.valueType)
 	{
@@ -35,10 +39,9 @@ std::string_view inspectorControl(const FieldInfo& field)
 	case Value::Type::UnsignedInteger: return "Unsigned integer input";
 	case Value::Type::Real: return field.metadata.get<metadata::Range>() ? "Slider" : "Number input";
 	case Value::Type::String: return "Text input";
-	case Value::Type::Null:
-	case Value::Type::Object:
-	case Value::Type::Array:
-		break;
+	case Value::Type::Array: return "List";
+	case Value::Type::Object: return "Dictionary";
+	case Value::Type::Null: break;
 	}
 	return "Unknown control";
 }
@@ -66,23 +69,41 @@ void printInspector(const TypeDescriptor& type)
 			std::cout << ']';
 		}
 		if (const auto* category = options.get<metadata::Category>())
+		{
 			std::cout << " (category: " << category->name << ')';
+		}
 		if (const auto* tooltip = options.get<metadata::Tooltip>())
+		{
 			std::cout << " (tooltip: " << tooltip->text << ')';
+		}
 		if (const auto* step = options.get<metadata::Step>())
+		{
 			std::cout << " (step: " << step->increment << ')';
+		}
 		if (const auto* units = options.get<metadata::Units>())
+		{
 			std::cout << " (units: " << units->symbol << ')';
+		}
 		if (const auto* suffix = options.get<metadata::Suffix>())
+		{
 			std::cout << " (suffix: " << suffix->text << ')';
+		}
 		if (const auto* filter = options.get<metadata::AssetFilter>())
+		{
 			std::cout << " (asset: " << filter->assetType << ')';
+		}
 		if (const auto* condition = options.get<metadata::VisibleIf>())
+		{
 			std::cout << " (visible if " << condition->fieldName << " = " << condition->enumOption << ')';
+		}
 		if (options.get<metadata::ReadOnly>())
+		{
 			std::cout << " (read-only)";
+		}
 		if (options.get<metadata::Id>())
+		{
 			std::cout << " (id: " << metadata::persistentFieldId(field) << ')';
+		}
 		std::cout << '\n';
 	}
 }
@@ -91,10 +112,14 @@ bool isInspectorFieldVisible(const TypeDescriptor& type, const FieldInfo& field,
 {
 	const auto* condition = field.metadata.get<metadata::VisibleIf>();
 	if (!condition)
+	{
 		return true;
+	}
 	const auto controller = std::ranges::find(type.fields, condition->fieldName, &FieldInfo::name);
 	if (controller == type.fields.end())
+	{
 		return false;
+	}
 	const auto option = std::ranges::find(controller->enumOptions, condition->enumOption, &EnumOption::name);
 	return option != controller->enumOptions.end() && controller->read(object) == enumValue(option->number);
 }
@@ -109,12 +134,16 @@ bool editTextureImportSettings(const ReflectionRegistry& registry)
 {
 	const auto* type = registry.findType("TextureImportSettings");
 	if (!type)
+	{
 		return false;
+	}
 	const auto filter = std::ranges::find(type->fields, "filter", &FieldInfo::name);
 	const auto anisotropy = std::ranges::find(type->fields, "maxAnisotropy", &FieldInfo::name);
 	const auto sourceWidth = std::ranges::find(type->fields, "sourceWidth", &FieldInfo::name);
 	if (filter == type->fields.end() || anisotropy == type->fields.end() || sourceWidth == type->fields.end())
+	{
 		return false;
+	}
 
 	TextureImportSettings settings{};
 	const auto settingsRef = InstanceRef::from(settings);
@@ -122,19 +151,83 @@ bool editTextureImportSettings(const ReflectionRegistry& registry)
 	const Value nearest = enumValue(enumNumber(TextureFilter::Nearest));
 	if (filter->read(settingsRef) != linear || !writeInspectorField(*type, *filter, settingsRef, nearest)
 		|| filter->read(settingsRef) != nearest || settings.filter != TextureFilter::Nearest)
+	{
 		return false;
+	}
 
 	std::cout << "TextureImportSettings.filter: Linear -> Nearest\n";
 	const bool visibleBefore = isInspectorFieldVisible(*type, *anisotropy, settingsRef);
 	const Value anisotropic = enumValue(enumNumber(TextureFilter::Anisotropic));
 	if (!writeInspectorField(*type, *filter, settingsRef, anisotropic))
+	{
 		return false;
+	}
 	const bool visibleAfter = isInspectorFieldVisible(*type, *anisotropy, settingsRef);
 	const bool rejectedWidth = !writeInspectorField(*type, *sourceWidth, settingsRef, Value::unsignedInteger(2048));
 	std::cout << "TextureImportSettings.maxAnisotropy visible: " << visibleBefore << " -> " << visibleAfter << '\n';
 	std::cout << "TextureImportSettings.sourceWidth edit rejected: " << rejectedWidth << '\n';
 	if (visibleBefore || !visibleAfter || !rejectedWidth || settings.sourceWidth != 1024)
+	{
 		return false;
+	}
+	return true;
+}
+
+bool editLodSettings(const ReflectionRegistry& registry)
+{
+	const auto* type = registry.findType("LodSettings");
+	if (!type)
+	{
+		return false;
+	}
+	const auto distances = std::ranges::find(type->fields, "lodDistances", &FieldInfo::name);
+	const auto platformDistances = std::ranges::find(type->fields, "platformLodDistances", &FieldInfo::name);
+	if (distances == type->fields.end() || distances->valueType != Value::Type::Array
+		|| platformDistances == type->fields.end() || platformDistances->valueType != Value::Type::Object)
+	{
+		return false;
+	}
+
+	LodSettings settings{};
+	const auto settingsRef = InstanceRef::from(settings);
+	const Value initial = Value::array({Value::real(10.0), Value::real(20.0)});
+	const Value replacement = Value::array({Value::real(1.0), Value::real(2.0)});
+	if (distances->read(settingsRef) != initial || !writeInspectorField(*type, *distances, settingsRef, replacement))
+	{
+		return false;
+	}
+
+	const Value invalid = Value::array({Value::real(9.0), Value::boolean(true)});
+	if (writeInspectorField(*type, *distances, settingsRef, invalid)
+		|| distances->read(settingsRef) != replacement || settings.lodDistances != std::vector{1.0f, 2.0f})
+	{
+		return false;
+	}
+
+	std::cout << "LodSettings.lodDistances: [10, 20] -> [1, 2]\n";
+	std::cout << "Rejected [9, true]; lodDistances remains [1, 2]\n";
+
+	const Value initialMap = Value::object({{"Desktop", initial}});
+	Value updatedMap = initialMap;
+	updatedMap.set("Desktop", replacement);
+	updatedMap.set("Mobile", Value::array({Value::real(5.0)}));
+	if (platformDistances->read(settingsRef) != initialMap
+		|| !writeInspectorField(*type, *platformDistances, settingsRef, updatedMap))
+	{
+		return false;
+	}
+
+	Value invalidMap = updatedMap;
+	invalidMap.set("Desktop", Value::array({Value::real(9.0)}));
+	invalidMap.set("Mobile", Value::boolean(true));
+	if (writeInspectorField(*type, *platformDistances, settingsRef, invalidMap)
+		|| platformDistances->read(settingsRef) != updatedMap)
+	{
+		return false;
+	}
+
+	std::cout << "LodSettings.platformLodDistances: Desktop [1, 2], Mobile [5]\n";
+	std::cout << "Rejected invalid Mobile entry; platformLodDistances is unchanged\n";
 	return true;
 }
 
@@ -179,7 +272,9 @@ int main()
 				return selected == enumValue(entry.number);
 			});
 			if (option != field.enumOptions.end())
+			{
 				std::cout << "  selected: " << option->name << '\n';
+			}
 		}
 		else if (const auto* number = value.getIf<double>())
 		{
@@ -255,13 +350,20 @@ int main()
 	const auto* initialSpeed = before ? before->getIf<double>() : nullptr;
 	const auto* updatedSpeed = after ? after->getIf<double>() : nullptr;
 	if (initialSpeed && updatedSpeed)
+	{
 		std::cout << "Movement.speed: " << *initialSpeed << " -> " << *updatedSpeed << '\n';
+	}
 	std::cout << "Rejected Health read: " << rejectedHealthRead << '\n';
 	std::cout << "Rejected Health write: " << rejectedHealthWrite << '\n';
 
 	if (!editTextureImportSettings(registry))
 	{
 		std::cerr << "Unable to edit TextureImportSettings.filter through reflection\n";
+		return 1;
+	}
+	if (!editLodSettings(registry))
+	{
+		std::cerr << "Unable to verify LodSettings through reflection\n";
 		return 1;
 	}
 

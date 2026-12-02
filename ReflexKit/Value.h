@@ -47,7 +47,10 @@ public:
     const Value* find(const std::string& name) const
     {
         const auto* values = getIf<Object>();
-        if (!values) return nullptr;
+        if (!values)
+        {
+            return nullptr;
+        }
         const auto it = values->find(name);
         return it == values->end() ? nullptr : &it->second;
     }
@@ -55,7 +58,10 @@ public:
     Value* find(const std::string& name)
     {
         auto* values = getIf<Object>();
-        if (!values) return nullptr;
+        if (!values)
+        {
+            return nullptr;
+        }
         const auto it = values->find(name);
         return it == values->end() ? nullptr : &it->second;
     }

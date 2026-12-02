@@ -15,7 +15,9 @@ namespace ReflectionMetadata
 		constexpr void validate() const
 		{
 			if (key.empty())
+			{
 				throw std::invalid_argument("Id must not be empty");
+			}
 		}
 	};
 

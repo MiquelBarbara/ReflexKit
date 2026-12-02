@@ -36,7 +36,9 @@ struct CameraFollow
 };
 ```
 
-The prototype supports `bool`, `int`, `unsigned int`, `float`, `std::string`, and `enum class` types marked with `REFLECT_ENUM()`. Keep annotations on their own lines, immediately above the corresponding declaration. The current generator expects public member fields written with `= value;` and one enumerator per line. [TextureImportSettings.h](ReflexKit/modules/Assets/TextureImportSettings.h) shows an enum and multiple options on one field.
+The prototype supports `bool`, `int`, `unsigned int`, `float`, `std::string`, and `enum class` types marked with `REFLECT_ENUM()`. It also supports `std::vector<T>` and `std::map<std::string, T>` when `T` is a supported type. Keep annotations on their own lines, immediately above the corresponding declaration. The current generator expects public member fields written with `= value;` and one enumerator per line. [TextureImportSettings.h](ReflexKit/modules/Assets/TextureImportSettings.h) shows an enum and multiple options on one field.
+
+Vectors are exposed as `Value::Array` and string-keyed maps as `Value::Object`. A write replaces the container after every element or entry has been converted successfully. [LodSettings.h](ReflexKit/modules/Rendering/LodSettings.h) provides examples of a vector and a map of vectors.
 
 ## Add a metadata option
 
@@ -64,7 +66,9 @@ if (const auto* type = registry.findType("Movement"))
 {
     const auto speed = std::ranges::find(type->fields, "speed", &FieldInfo::name);
     if (speed != type->fields.end())
+    {
         speed->write(InstanceRef::from(movement), Value::real(8.0));
+    }
 }
 ```
 

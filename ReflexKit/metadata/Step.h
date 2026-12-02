@@ -14,7 +14,9 @@ namespace ReflectionMetadata
 		constexpr void validate() const
 		{
 			if (!(increment > 0.0f))
+			{
 				throw std::invalid_argument("Step must be positive");
+			}
 		}
 	};
 }
