@@ -1,6 +1,7 @@
+#include "BuiltInReflection.h"
 #include "ReflectionRegistry.h"
-#include "examples/Health.h"
-#include "examples/Movement.h"
+#include "modules/Gameplay/Health.h"
+#include "modules/Physics/Movement.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -55,9 +56,12 @@ void printInspector(const ComponentDescriptor& component)
 
 int main()
 {
+	ReflectionRegistry registry;
+	registerBuiltInReflection(registry);
+
 	Health health{};
 	const auto healthRef = ComponentRef::from(health);
-	const auto* healthDescriptor = findComponent("Health");
+	const auto* healthDescriptor = registry.findComponent("Health");
 	if (!healthDescriptor)
 	{
 		std::cerr << "Health is missing from the registry\n";
@@ -137,7 +141,7 @@ int main()
 		}
 	}
 
-	const auto* component = findComponent("Movement");
+	const auto* component = registry.findComponent("Movement");
 	if (!component)
 	{
 		std::cerr << "Movement is missing from the registry\n";
@@ -145,9 +149,9 @@ int main()
 	}
 
 	std::cout << "\nInspector controls\n";
-	for (const auto& descriptor : registeredComponents())
+	for (const auto& descriptor : registry.components())
 		printInspector(descriptor);
-	std::cout << "Missing: " << (findComponent("Missing") == nullptr ? "not found" : "found") << '\n';
+	std::cout << "Missing: " << (registry.findComponent("Missing") == nullptr ? "not found" : "found") << '\n';
 
 	const auto speed = std::ranges::find(component->fields, "speed", &FieldInfo::name);
 	if (speed == component->fields.end())

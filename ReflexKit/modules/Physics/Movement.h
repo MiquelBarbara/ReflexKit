@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../ReflectionAnnotations.h"
+#include "../../ReflectionAnnotations.h"
 
 REFLECT_COMPONENT()
 struct Movement

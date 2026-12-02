@@ -163,7 +163,7 @@ constexpr FieldInfo describeField()
 template<auto& Fields>
 constexpr auto describeFields()
 {
-	constexpr std::size_t count = std::extent_v<std::remove_reference_t<decltype(Fields)>>;
+	constexpr std::size_t count = std::tuple_size_v<std::remove_cvref_t<decltype(Fields)>>;
 	return []<std::size_t... Indices>(std::index_sequence<Indices...>) {
 		return std::array<FieldInfo, sizeof...(Indices)>{describeField<Fields, Indices>()...};
 	}(std::make_index_sequence<count>{});

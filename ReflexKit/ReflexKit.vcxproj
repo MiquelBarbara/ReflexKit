@@ -138,34 +138,52 @@
       <EnableSegmentHeap>true</EnableSegmentHeap>
     </Manifest>
   </ItemDefinitionGroup>
+  <PropertyGroup>
+    <ReflectionOutputDir>$(IntDir)reflection\</ReflectionOutputDir>
+    <ReflectionManifest>$(ReflectionOutputDir)headers.txt</ReflectionManifest>
+    <ReflectionStamp>$(ReflectionOutputDir)reflection.stamp</ReflectionStamp>
+    <CustomBuildBeforeTargets>ClCompile</CustomBuildBeforeTargets>
+  </PropertyGroup>
   <ItemGroup>
+    <ReflectionHeader Include="modules\**\*.h" Exclude="modules\*.h">
+      <ModuleName>$([System.Text.RegularExpressions.Regex]::Replace('%(RecursiveDir)', '^([^\\/]+)[\\/].*$', '$1'))</ModuleName>
+    </ReflectionHeader>
+    <ReflectionModule Include="@(ReflectionHeader->'%(ModuleName)'->Distinct())" />
+    <ReflectionSource Include="@(ReflectionModule->'$(ReflectionOutputDir)%(Identity).reflection.generated.cpp');$(ReflectionOutputDir)RegisterBuiltInReflection.generated.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="ReflectionRegistry.cpp" />
+    <ClCompile Include="@(ReflectionSource)" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="reflection.generated.h" />
+    <ClInclude Include="BuiltInReflection.h" />
     <ClInclude Include="Reflection.h" />
     <ClInclude Include="ReflectionAnnotations.h" />
     <ClInclude Include="ReflectionRegistry.h" />
     <ClInclude Include="Value.h" />
-    <ReflectionHeader Include="examples\Health.h;examples\Movement.h" />
     <ClInclude Include="@(ReflectionHeader)" />
   </ItemGroup>
   <Import Project="ReflectionPython.props.user" Condition="Exists('ReflectionPython.props.user')" />
   <PropertyGroup>
-    <CustomBuildBeforeTargets>ClCompile</CustomBuildBeforeTargets>
     <ReflectionPythonCommand Condition="'$(REFLEXKIT_PYTHON)' == ''">py -3</ReflectionPythonCommand>
     <ReflectionPythonCommand Condition="'$(REFLEXKIT_PYTHON)' != ''">"$(REFLEXKIT_PYTHON)"</ReflectionPythonCommand>
   </PropertyGroup>
   <ItemGroup>
     <CustomBuild Include="..\tools\generate_reflection.py">
-      <Command>$(ReflectionPythonCommand) "%(FullPath)" --output "$(MSBuildProjectDirectory)\reflection.generated.h" @(ReflectionHeader->'"%(FullPath)"', ' ')</Command>
-      <AdditionalInputs>@(ReflectionHeader->'%(FullPath)')</AdditionalInputs>
-      <Outputs>$(MSBuildProjectDirectory)\reflection.generated.h</Outputs>
-      <Message>Generando reflexion de ReflexKit...</Message>
+      <Command>$(ReflectionPythonCommand) "%(FullPath)" --modules "$(MSBuildProjectDirectory)\modules" --headers "$(ReflectionManifest)" --output-dir "$(ReflectionOutputDir)."</Command>
+      <AdditionalInputs>$(ReflectionManifest);@(ReflectionHeader->'%(FullPath)')</AdditionalInputs>
+      <Outputs>$(ReflectionStamp)</Outputs>
+      <Message>Generando reflexion de los modulos...</Message>
       <LinkObjects>false</LinkObjects>
     </CustomBuild>
   </ItemGroup>
+  <Target Name="PrepareReflectionGeneration" BeforeTargets="CustomBuild">
+    <MakeDir Directories="$(ReflectionOutputDir)" />
+    <WriteLinesToFile File="$(ReflectionManifest)" Lines="@(ReflectionHeader->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <MissingReflectionSource Include="@(ReflectionSource)" Condition="!Exists('%(Identity)')" />
+    </ItemGroup>
+    <Delete Files="$(ReflectionStamp)" Condition="'@(MissingReflectionSource)' != ''" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
