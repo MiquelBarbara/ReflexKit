@@ -140,10 +140,16 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="ReflectionRegistry.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="reflection.generated.h" />
+    <ClInclude Include="Reflection.h" />
+    <ClInclude Include="ReflectionAnnotations.h" />
+    <ClInclude Include="ReflectionRegistry.h" />
     <ClInclude Include="Value.h" />
+    <ReflectionHeader Include="examples\Health.h;examples\Movement.h" />
+    <ClInclude Include="@(ReflectionHeader)" />
   </ItemGroup>
   <Import Project="ReflectionPython.props.user" Condition="Exists('ReflectionPython.props.user')" />
   <PropertyGroup>
@@ -153,8 +159,8 @@
   </PropertyGroup>
   <ItemGroup>
     <CustomBuild Include="..\tools\generate_reflection.py">
-      <Command>$(ReflectionPythonCommand) "%(FullPath)"</Command>
-      <AdditionalInputs>$(MSBuildProjectDirectory)\main.cpp</AdditionalInputs>
+      <Command>$(ReflectionPythonCommand) "%(FullPath)" --output "$(MSBuildProjectDirectory)\reflection.generated.h" @(ReflectionHeader->'"%(FullPath)"', ' ')</Command>
+      <AdditionalInputs>@(ReflectionHeader->'%(FullPath)')</AdditionalInputs>
       <Outputs>$(MSBuildProjectDirectory)\reflection.generated.h</Outputs>
       <Message>Generando reflexion de ReflexKit...</Message>
       <LinkObjects>false</LinkObjects>

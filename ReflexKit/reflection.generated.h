@@ -1,3 +1,6 @@
+#include "examples/Health.h"
+#include "examples/Movement.h"
+
 template<> struct EnumMetadata<HealthState> {
     static constexpr EnumOption options[] = {
         {"Alive", enumNumber(HealthState::Alive)},

@@ -1,4 +1,6 @@
+import argparse
 import re
+from os.path import relpath
 from pathlib import Path
 
 
@@ -41,12 +43,9 @@ def generate_enum(source, lines, declaration_index):
     raise ValueError(f"{source}:{declaration_index + 1}: falta '}};' para cerrar {name}")
 
 
-def main():
-    source = Path(__file__).resolve().parents[1] / "ReflexKit" / "main.cpp"
+def scan_source(source, components, enum_metadata):
     lines = source.read_text(encoding="utf-8-sig").splitlines()
     component = None
-    components = {}
-    enum_metadata = []
 
     for index, line in enumerate(lines):
         marker = line.strip()
@@ -58,6 +57,8 @@ def main():
         elif marker == "REFLECT_COMPONENT()":
             declaration = lines[index + 1].strip()
             component = declaration.split()[1]
+            if component in components:
+                raise ValueError(f"{source}:{index + 2}: componente duplicado: {component}")
             components[component] = []
         elif (
             component is not None
@@ -80,6 +81,20 @@ def main():
                 f'    reflect<{component}, &{component}::{field}>("{field}", {range_value}),'
             )
 
+
+def main():
+    project = Path(__file__).resolve().parents[1] / "ReflexKit"
+    parser = argparse.ArgumentParser(description="Generate C++ reflection descriptors.")
+    parser.add_argument("sources", nargs="*", type=Path)
+    parser.add_argument("--output", type=Path, default=project / "reflection.generated.h")
+    args = parser.parse_args()
+    sources = args.sources or [project / "examples" / name for name in ("Health.h", "Movement.h")]
+
+    components = {}
+    enum_metadata = []
+    for source in sources:
+        scan_source(source, components, enum_metadata)
+
     field_tables = []
     for name, declarations in components.items():
         field_tables.append("\n".join([
@@ -94,9 +109,12 @@ def main():
         *(f'    {{"{name}", {name}FieldInfo}},' for name in components),
         "}};",
     ])
-    generated = "\n\n".join([*enum_metadata, *field_tables, registry])
-    output = source.with_name("reflection.generated.h")
-    output.write_text(generated + "\n", encoding="utf-8")
+    includes = "\n".join(
+        f'#include "{Path(relpath(source.resolve(), args.output.parent.resolve())).as_posix()}"'
+        for source in sources
+    )
+    generated = "\n\n".join([includes, *enum_metadata, *field_tables, registry])
+    args.output.write_text(generated + "\n", encoding="utf-8")
 
 if __name__ == "__main__":
     main()
