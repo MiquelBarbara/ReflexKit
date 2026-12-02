@@ -14,6 +14,7 @@
 #include "modules/Gameplay/Health.h"
 #include "modules/Physics/Movement.h"
 #include "modules/Rendering/LodSettings.h"
+#include "modules/World/AreaSpawner.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -27,6 +28,10 @@ namespace metadata = ReflectionMetadata;
 
 std::string_view inspectorControl(const FieldInfo& field)
 {
+	if (field.nestedType)
+	{
+		return "Struct";
+	}
 	if (!field.enumOptions.empty())
 	{
 		return "Dropdown";
@@ -54,6 +59,10 @@ void printInspector(const TypeDescriptor& type)
 		const auto& options = field.metadata;
 		const auto* label = options.get<metadata::Label>();
 		std::cout << "  " << (label ? label->text : field.name) << ": " << inspectorControl(field);
+		if (field.nestedType)
+		{
+			std::cout << " (" << field.nestedType().name << ')';
+		}
 		if (const auto* range = options.get<metadata::Range>(); field.valueType == Value::Type::Real && range)
 		{
 			std::cout << " [" << range->minimum << ", " << range->maximum << ']';
@@ -231,6 +240,57 @@ bool editLodSettings(const ReflectionRegistry& registry)
 	return true;
 }
 
+bool editAreaSpawner(const ReflectionRegistry& registry)
+{
+	const auto* type = registry.findType("AreaSpawner");
+	if (!type)
+	{
+		return false;
+	}
+	const auto* maxActive = type->findField("maxActive");
+	const auto* spawn = type->findField("spawn");
+	if (!maxActive || !spawn || !spawn->nestedType || !spawn->nestedObject)
+	{
+		return false;
+	}
+
+	AreaSpawner spawner{};
+	const auto instance = InstanceRef::from(spawner);
+	if (maxActive->read(instance) != Value::signedInteger(4)
+		|| !writeInspectorField(*type, *maxActive, instance, Value::signedInteger(8)) || spawner.maxActive != 8)
+	{
+		return false;
+	}
+
+	const auto& spawnType = spawn->nestedType();
+	const auto child = spawn->nestedObject(instance);
+	const auto* radius = spawnType.findField("radius");
+	if (!child || !radius || radius->read(*child) != Value::real(3.0)
+		|| !writeInspectorField(spawnType, *radius, *child, Value::real(6.0)))
+	{
+		return false;
+	}
+
+	const Value expected = Value::object({{"radius", Value::real(6.0)}, {"enabled", Value::boolean(true)}});
+	const Value invalid = Value::object({{"enabled", Value::boolean(false)}, {"radius", Value::boolean(false)}});
+	if (spawn->read(instance) != expected || writeInspectorField(*type, *spawn, instance, invalid)
+		|| spawn->read(instance) != expected)
+	{
+		return false;
+	}
+
+	const Value patch = Value::object({{"radius", Value::real(7.0)}});
+	if (!writeInspectorField(*type, *spawn, instance, patch) || spawner.spawn.radius != 7.0f || !spawner.spawn.enabled)
+	{
+		return false;
+	}
+
+	std::cout << "AreaSpawner.maxActive (inherited): 4 -> 8\n";
+	std::cout << "AreaSpawner.spawn.radius: 3 -> 6 -> 7\n";
+	std::cout << "Rejected invalid spawn patch; previous settings preserved\n";
+	return true;
+}
+
 int main()
 {
 	ReflectionRegistry registry;
@@ -364,6 +424,11 @@ int main()
 	if (!editLodSettings(registry))
 	{
 		std::cerr << "Unable to verify LodSettings through reflection\n";
+		return 1;
+	}
+	if (!editAreaSpawner(registry))
+	{
+		std::cerr << "Unable to verify AreaSpawner through reflection\n";
 		return 1;
 	}
 

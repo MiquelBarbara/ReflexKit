@@ -385,6 +385,69 @@ struct ValueAdapter<std::map<std::string, T, Compare, Allocator>>
 	}
 };
 
+struct TypeDescriptor;
+
+template<class T>
+struct ReflectedType;
+
+template<class T>
+concept ReflectedRecord = requires { ReflectedType<T>::descriptor(); };
+
+// Borrowed reference. The object must outlive the reference and its use.
+class InstanceRef
+{
+public:
+	template<class Owner>
+	static InstanceRef from(Owner& owner)
+	{
+		using Object = std::remove_const_t<Owner>;
+		return InstanceRef(std::addressof(owner), &cast<Object>, !std::is_const_v<Owner>);
+	}
+
+	template<class Owner>
+	Owner* get() const
+	{
+		if constexpr (std::is_const_v<Owner>)
+		{
+			return static_cast<Owner*>(m_cast(m_object, typeid(Owner)));
+		}
+		else
+		{
+			return m_writable ? const_cast<Owner*>(static_cast<const Owner*>(m_cast(m_object, typeid(Owner)))) : nullptr;
+		}
+	}
+
+private:
+	using Cast = const void* (*)(const void*, const std::type_info&);
+
+	InstanceRef(const void* object, Cast castObject, bool writable)
+		: m_object(object), m_cast(castObject), m_writable(writable)
+	{
+	}
+
+	template<class Owner>
+	static const void* cast(const void* object, const std::type_info& requested)
+	{
+		if (requested == typeid(Owner))
+		{
+			return object;
+		}
+		if constexpr (ReflectedRecord<Owner>)
+		{
+			using Base = typename ReflectedType<Owner>::Base;
+			if constexpr (!std::is_void_v<Base>)
+			{
+				return cast<Base>(static_cast<const Base*>(static_cast<const Owner*>(object)), requested);
+			}
+		}
+		return nullptr;
+	}
+
+	const void* m_object;
+	Cast m_cast;
+	bool m_writable;
+};
+
 template<class Owner>
 struct Field
 {
@@ -396,32 +459,8 @@ struct Field
 	bool (*write)(Owner&, const Value&);
 	FieldMetadata metadata;
 	std::span<const EnumOption> enumOptions;
-};
-
-// Borrowed reference. The object must outlive the reference and its use.
-class InstanceRef
-{
-public:
-	template<class Owner>
-	static InstanceRef from(Owner& owner)
-	{
-		return InstanceRef(std::addressof(owner), typeid(Owner));
-	}
-
-	template<class Owner>
-	Owner* get() const
-	{
-		return *m_type == typeid(Owner) ? static_cast<Owner*>(m_object) : nullptr;
-	}
-
-private:
-	InstanceRef(void* object, const std::type_info& type)
-		: m_object(object), m_type(&type)
-	{
-	}
-
-	void* m_object;
-	const std::type_info* m_type;
+	const TypeDescriptor& (*nestedType)() = nullptr;
+	std::optional<InstanceRef> (*nestedObject)(InstanceRef) = nullptr;
 };
 
 struct FieldInfo
@@ -432,12 +471,67 @@ struct FieldInfo
 	std::span<const EnumOption> enumOptions;
 	std::optional<Value> (*read)(InstanceRef);
 	bool (*write)(InstanceRef, const Value&);
+	const TypeDescriptor& (*nestedType)();
+	std::optional<InstanceRef> (*nestedObject)(InstanceRef);
 };
 
 struct TypeDescriptor
 {
 	std::string_view name;
 	std::span<const FieldInfo> fields;
+
+	const FieldInfo* findField(std::string_view fieldName) const
+	{
+		const auto field = std::ranges::find(fields, fieldName, &FieldInfo::name);
+		return field == fields.end() ? nullptr : &*field;
+	}
+};
+
+template<ReflectedRecord T>
+struct ValueAdapter<T>
+{
+	static constexpr Value::Type valueType() { return Value::Type::Object; }
+
+	static Value read(const T& object)
+	{
+		const auto instance = InstanceRef::from(object);
+		Value::Object values;
+		for (const auto& field : ReflectedType<T>::descriptor().fields)
+		{
+			values.emplace(field.name, field.read(instance).value());
+		}
+		return Value::object(std::move(values));
+	}
+
+	static bool write(T& destination, const Value& value)
+	{
+		// A failed patch must leave the entire object intact.
+		if constexpr (!std::is_copy_constructible_v<T> || !std::is_nothrow_move_assignable_v<T>)
+		{
+			return false;
+		}
+		else
+		{
+			const auto* values = value.getIf<Value::Object>();
+			if (!values)
+			{
+				return false;
+			}
+			const auto& type = ReflectedType<T>::descriptor();
+			T candidate(destination);
+			const auto instance = InstanceRef::from(candidate);
+			for (const auto& [name, entry] : *values)
+			{
+				const auto* field = type.findField(name);
+				if (!field || !field->write(instance, entry))
+				{
+					return false;
+				}
+			}
+			destination = std::move(candidate);
+			return true;
+		}
+	}
 };
 
 template<auto& Fields, std::size_t Index>
@@ -451,7 +545,7 @@ constexpr FieldInfo describeField()
 		field.metadata,
 		field.enumOptions,
 		[](InstanceRef object) -> std::optional<Value> {
-			const auto* owner = object.get<Owner>();
+			const auto* owner = object.get<const Owner>();
 			if (!owner)
 			{
 				return std::nullopt;
@@ -462,6 +556,8 @@ constexpr FieldInfo describeField()
 			auto* owner = object.get<Owner>();
 			return owner && Fields[Index].write(*owner, value);
 		},
+		field.nestedType,
+		field.nestedObject,
 	};
 }
 
@@ -478,7 +574,7 @@ template<class Owner, auto Member>
 constexpr Field<Owner> reflect(const char* name, FieldMetadata metadata)
 {
 	using T = std::remove_cvref_t<decltype(std::declval<Owner&>().*Member)>;
-	return {
+	Field<Owner> field{
 		name,
 		ValueAdapter<T>::valueType(),
 		[](const Owner& owner) { return ValueAdapter<T>::read(owner.*Member); },
@@ -486,6 +582,50 @@ constexpr Field<Owner> reflect(const char* name, FieldMetadata metadata)
 		metadata,
 		EnumMetadata<T>::options,
 	};
+	if constexpr (ReflectedRecord<T>)
+	{
+		field.nestedType = &ReflectedType<T>::descriptor;
+		field.nestedObject = [](InstanceRef object) -> std::optional<InstanceRef> {
+			if (auto* owner = object.get<Owner>())
+			{
+				return InstanceRef::from(owner->*Member);
+			}
+			if (const auto* owner = object.get<const Owner>())
+			{
+				return InstanceRef::from(owner->*Member);
+			}
+			return std::nullopt;
+		};
+	}
+	return field;
+}
+
+template<class T, auto& Fields>
+TypeDescriptor describeType(std::string_view name)
+{
+	using Base = typename ReflectedType<T>::Base;
+	if constexpr (std::is_void_v<Base>)
+	{
+		return {name, Fields};
+	}
+	else
+	{
+		const auto& base = ReflectedType<Base>::descriptor();
+		static const auto fields = [&base] {
+			std::vector<FieldInfo> result(base.fields.begin(), base.fields.end());
+			result.reserve(result.size() + Fields.size());
+			for (const auto& field : Fields)
+			{
+				if (base.findField(field.name))
+				{
+					throw std::logic_error("Already reflected in the base type: " + std::string(field.name));
+				}
+				result.push_back(field);
+			}
+			return result;
+		}();
+		return {name, fields};
+	}
 }
 
 class ReflectionRegistry
@@ -523,3 +663,5 @@ private:
 };
 
 void registerBuiltInReflection(ReflectionRegistry& registry);
+
+#include "ReflectedTypes.generated.hpp"
