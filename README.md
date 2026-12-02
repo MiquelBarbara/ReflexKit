@@ -1,23 +1,6 @@
 # ReflexKit
 
-ReflexKit is a C++20 reflection prototype for game-engine components and other editable data, such as texture import settings. A type is declared in normal C++ and annotated in its own header. The build generates the descriptors that the console Inspector uses to discover, display, read, and edit its fields.
-
-## Build and run
-
-The Visual Studio project targets the MSVC `v145` toolset and uses Python 3 for code generation. Open [ReflexKit.slnx](ReflexKit/ReflexKit.slnx), select **Debug | x64**, and press **Ctrl+F5**. The build uses `py -3` by default. To use a different interpreter, set `REFLEXKIT_PYTHON` to the full path of its executable before launching Visual Studio.
-
-You can also build from a Visual Studio Developer PowerShell at the repository root.
-
-```powershell
-msbuild ReflexKit\ReflexKit.vcxproj /t:Build /p:Configuration=Debug /p:Platform=x64
-.\ReflexKit\x64\Debug\ReflexKit.exe
-```
-
-The demo shows ranges, enum choices, and Inspector hints. It edits `Movement.speed` and `TextureImportSettings.filter` through their descriptors and demonstrates that a field rejects an instance of the wrong type.
-
-## Reflect a type
-
-Put a header under `ReflexKit/modules/<Module>/`. Subfolders within a module are discovered automatically. Mark the type and the fields to expose.
+ReflexKit is a C++20 reflection prototype for game-engine tools. Mark ordinary C++ types and fields with macros, then use generated descriptors to inspect and edit live objects at runtime. The included console inspector demonstrates the API with gameplay components and texture import settings.
 
 ```cpp
 // ReflexKit/modules/Gameplay/CameraFollow.h
@@ -36,45 +19,74 @@ struct CameraFollow
 };
 ```
 
-The prototype supports `bool`, `int`, `unsigned int`, `float`, `std::string`, `enum class` types marked with `REFLECT_ENUM()`, and reflected structs and classes. It also supports `std::vector<T>` and `std::map<std::string, T>` when `T` is a supported type. Keep annotations on their own lines, immediately above the corresponding declaration. The current generator expects public member fields written with `= value;` and one enumerator per line. [TextureImportSettings.h](ReflexKit/modules/Assets/TextureImportSettings.h) shows an enum and multiple options on one field.
+Add the header under `ReflexKit/modules/<Module>/` and build. MSBuild discovers new headers, including those in subfolders, and the Python generator creates the field descriptors and registry.
 
-Vectors are exposed as `Value::Array` and string-keyed maps as `Value::Object`. A write replaces the container after every element or entry has been converted successfully. [LodSettings.h](ReflexKit/modules/Rendering/LodSettings.h) provides examples of a vector and a map of vectors.
+## Quick start
 
-## Nested fields and inheritance
+On Windows, install Visual Studio 2026 with **Desktop development with C++**, the MSVC **v145** toolset, and a Windows SDK. Install Python 3 and verify that `py -3 --version` works. The generator uses the Python standard library.
 
-Give a struct or class `REFLECT_TYPE()` before using it as a reflected member. The member descriptor exposes its child type through `nestedType` and an `InstanceRef` to the actual child through `nestedObject`. An Inspector can use those to open a field such as `spawn.radius`. A whole-object write accepts a `Value::Object` patch and preserves unspecified fields. It commits only after every entry is valid. Whole-object writes require copy construction and non-throwing move assignment.
+Open [ReflexKit.slnx](ReflexKit/ReflexKit.slnx), select **Debug | x64**, and press **Ctrl+F5**. To build and run from an x64 Visual Studio Developer PowerShell, run these commands from the repository root.
 
-A reflected type can inherit fields from one public reflected base, including across modules. Declare the base on the same line as the derived type. Inherited fields appear before fields declared by the derived type, and field names must be unique within the resulting descriptor. [AreaSpawner.h](ReflexKit/modules/World/AreaSpawner.h) combines an inherited field with a reflected struct member.
+```powershell
+msbuild ReflexKit\ReflexKit.vcxproj /t:Build /p:Configuration=Debug /p:Platform=x64
+.\ReflexKit\x64\Debug\ReflexKit.exe
+```
 
-## Add a metadata option
+If you use a different Python installation, set `REFLEXKIT_PYTHON` to the full path of its executable before building or launching Visual Studio.
 
-Each option has its own header under [ReflexKit/metadata](ReflexKit/metadata). Declare it in `ReflectionMetadata` with `REFLECT_METADATA()` immediately above the type. The type name becomes the annotation name. An optional `constexpr void validate() const` method can reject invalid arguments during compilation, as [Range.h](ReflexKit/metadata/Range.h) demonstrates.
+The demo edits a movement speed, toggles which texture settings are visible, and traverses an inherited field and a nested struct. It also shows how an invalid update leaves the original container or struct intact.
 
-For example, the existing [Suffix.h](ReflexKit/metadata/Suffix.h) declares `Suffix`, which can be used as `REFLECT_FIELD(Suffix("px"))`. Consumers include the metadata header and query the descriptor with `field.metadata.get<ReflectionMetadata::Suffix>()`. The query returns a pointer to the option or `nullptr` if the field omits it.
+## Runtime API
 
-The generator discovers each option from its definition. The Inspector supplies the behavior for the options it uses. In the console demo, `ReadOnly()` blocks Inspector edits, and `VisibleIf("filter", "Anisotropic")` checks a sibling enum field. `AssetFilter` and `Id` provide metadata for a future asset picker and serializer.
-
-## Generation and runtime access
-
-1. [The Visual Studio project](ReflexKit/ReflexKit.vcxproj) discovers module headers recursively and metadata headers under `metadata/`. It passes the file lists to [the Python generator](tools/generate_reflection.py) before C++ compilation.
-2. The generator writes one reflection `.cpp` per module, `ReflectionMetadata.generated.hpp` to validate option names, `ReflectedTypes.generated.hpp` to link descriptors across modules, and `RegisterBuiltInReflection.generated.cpp` to register the modules. These files live under `$(IntDir)\reflection` and are rebuilt when tracked inputs change or an output is missing.
-3. At startup, `builtInReflection()` returns a read-only registry over a static descriptor table initialized on first use. Pointers from `findType()` and spans from `types()` remain valid after the local registry goes out of scope, until program teardown. Consumers call `findType(name)` or iterate over `types()` to obtain descriptors. The registry implementation and typed accessors live in [Reflection.hpp](ReflexKit/Reflection.hpp).
-4. A field descriptor reads and writes [Value](ReflexKit/Value.h) objects using an `InstanceRef` borrowed from the actual object. The accessors accept compatible instances, including a reflected derived instance for an inherited field. `read()` returns `std::nullopt` for a mismatched instance, and `write()` returns `false` for a mismatched instance, a const instance, or an incompatible value.
-
-For example, the following code edits a `Movement` instance using the registered field name.
+Include the header for the type you want to edit. This example looks up the `speed` field by name and reports whether the write succeeded.
 
 ```cpp
-const auto registry = builtInReflection();
+#include "modules/Physics/Movement.h"
 
-Movement movement{};
-if (const auto* type = registry.findType("Movement"))
+bool setMovementSpeed(Movement& movement, float speed)
 {
-    const auto speed = std::ranges::find(type->fields, "speed", &FieldInfo::name);
-    if (speed != type->fields.end())
+    const auto registry = builtInReflection();
+    const auto* type = registry.findType("Movement");
+    if (type)
     {
-        speed->write(InstanceRef::from(movement), Value::real(8.0));
+        if (const auto* field = type->findField("speed"))
+        {
+            return field->write(InstanceRef::from(movement), Value::real(speed));
+        }
     }
+    return false;
 }
 ```
 
-See [main.cpp](ReflexKit/main.cpp) for the full console Inspector and runnable examples.
+Use `types()` to enumerate the registry. Descriptors are stored in a static table and remain valid until program teardown. An `InstanceRef` borrows the live object, which must outlive its use. A field read returns `std::nullopt` for an incompatible instance. A write returns `false` for an incompatible instance, a const instance, or an incompatible value.
+
+## Supported declarations
+
+| Feature | Example |
+| --- | --- |
+| `bool`, `int`, `unsigned int`, `float`, and `std::string` | [Health](ReflexKit/modules/Gameplay/Health.h) |
+| Scoped enums marked with `REFLECT_ENUM()` | [Texture import settings](ReflexKit/modules/Assets/TextureImportSettings.h) |
+| `std::vector<T>` and `std::map<std::string, T>` | [LOD settings](ReflexKit/modules/Rendering/LodSettings.h) |
+| Reflected struct members and one public reflected base | [Area spawner](ReflexKit/modules/World/AreaSpawner.h) |
+
+Place each annotation on its own line immediately above its declaration. The current generator expects type declarations at global scope, public fields with an `= value;` initializer, one enumerator per line, and a reflected base on the same line as the derived type declaration.
+
+Container writes replace the contents only after all entries pass conversion. Element types must be initializable with `T{}`. Nested fields can be edited directly through `nestedObject`, or collectively with a partial `Value::Object` patch. Whole-object writes require copy construction and non-throwing move assignment. Inherited fields appear first and must have distinct names from fields on the derived type.
+
+## Inspector metadata
+
+Combine options inside `REFLECT_FIELD(...)` to describe labels, ranges, units, visibility, and more. Each option lives in its own header under [ReflexKit/metadata](ReflexKit/metadata). To add one, declare a type in `ReflectionMetadata` and mark it with `REFLECT_METADATA()`. Its name becomes the annotation name, and an optional `constexpr void validate() const` can validate its arguments at build time. See [Range.h](ReflexKit/metadata/Range.h).
+
+Consumers query options with `field.metadata.get<Option>()`. The console inspector uses `ReadOnly` to block edits and `VisibleIf` to check a sibling enum field. `AssetFilter` and `Id` provide metadata for future asset selection and serialization.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| [ReflexKit/Reflection.hpp](ReflexKit/Reflection.hpp) | Registry, descriptors, and typed field access |
+| [ReflexKit/Value.h](ReflexKit/Value.h) | Values exchanged with reflected fields |
+| [ReflexKit/modules](ReflexKit/modules) | Example components and settings |
+| [ReflexKit/main.cpp](ReflexKit/main.cpp) | Console inspector and runnable examples |
+| [tools/generate_reflection.py](tools/generate_reflection.py) | Build-time code generator |
+
+The generated C++ lives under the MSBuild intermediate directory. The build regenerates it when inputs change or an output is missing.

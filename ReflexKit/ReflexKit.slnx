@@ -3,7 +3,7 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Folder Name="/Elementos de la solución/">
+  <Folder Name="/Solution Items/">
     <File Path="../tools/generate_reflection.py" />
   </Folder>
   <Project Path="ReflexKit.vcxproj" Id="b58638e3-edd7-4317-be96-324614747dd7" />
