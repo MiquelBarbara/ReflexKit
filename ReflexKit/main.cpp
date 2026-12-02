@@ -1,12 +1,16 @@
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <variant>
 #include "Value.h"
@@ -99,12 +103,85 @@ struct EnumMetadata
 template<class Owner>
 struct Field
 {
+	using OwnerType = Owner;
+
 	const char* name;
 	Value (*read)(const Owner&);
 	bool (*write)(Owner&, const Value&);
 	std::optional<FloatRange> range;
 	std::span<const EnumOption> enumOptions;
 };
+
+// Borrowed reference. The component must outlive the reference and its use.
+class ComponentRef
+{
+public:
+	template<class Owner>
+	static ComponentRef from(Owner& owner)
+	{
+		return ComponentRef(std::addressof(owner), typeid(Owner));
+	}
+
+	template<class Owner>
+	Owner* get() const
+	{
+		return *m_type == typeid(Owner) ? static_cast<Owner*>(m_object) : nullptr;
+	}
+
+private:
+	ComponentRef(void* object, const std::type_info& type)
+		: m_object(object), m_type(&type)
+	{
+	}
+
+	void* m_object;
+	const std::type_info* m_type;
+};
+
+struct FieldInfo
+{
+	std::string_view name;
+	std::optional<FloatRange> range;
+	std::span<const EnumOption> enumOptions;
+	std::optional<Value> (*read)(ComponentRef);
+	bool (*write)(ComponentRef, const Value&);
+};
+
+struct ComponentDescriptor
+{
+	std::string_view name;
+	std::span<const FieldInfo> fields;
+};
+
+template<auto& Fields, std::size_t Index>
+constexpr FieldInfo describeField()
+{
+	const auto& field = Fields[Index];
+	using Owner = typename std::remove_cvref_t<decltype(field)>::OwnerType;
+	return {
+		field.name,
+		field.range,
+		field.enumOptions,
+		[](ComponentRef object) -> std::optional<Value> {
+			const auto* owner = object.get<Owner>();
+			if (!owner) return std::nullopt;
+			return Fields[Index].read(*owner);
+		},
+		[](ComponentRef object, const Value& value) {
+			auto* owner = object.get<Owner>();
+			return owner && Fields[Index].write(*owner, value);
+		},
+	};
+}
+
+template<auto& Fields>
+constexpr auto describeFields()
+{
+	constexpr std::size_t count = std::extent_v<std::remove_reference_t<decltype(Fields)>>;
+	return []<std::size_t... Indices>(std::index_sequence<Indices...>) {
+		return std::array<FieldInfo, sizeof...(Indices)>{describeField<Fields, Indices>()...};
+	}(std::make_index_sequence<count>{});
+}
 
 template<class Owner, auto Member>
 constexpr Field<Owner> reflect(const char* name, std::optional<FloatRange> range)
@@ -184,6 +261,12 @@ constexpr Field<Owner> reflect(const char* name, std::optional<FloatRange> range
 
 #include "reflection.generated.h"
 
+constexpr const ComponentDescriptor* findComponent(std::string_view name)
+{
+	const auto descriptor = std::ranges::find(componentDescriptors, name, &ComponentDescriptor::name);
+	return descriptor == componentDescriptors.end() ? nullptr : &*descriptor;
+}
+
 int main()
 {
 	Health health;
@@ -254,23 +337,47 @@ int main()
 		}
 	}
 
-	Movement movement{};
-	std::cout << "\nMovement\n";
-	for (const auto& field : MovementFields)
+	const auto* component = findComponent("Movement");
+	if (!component)
 	{
-		const Value value = field.read(movement);
-		if (const auto* speed = value.getIf<double>())
-		{
-			std::cout << field.name << ": " << *speed << '\n';
-			std::cout << "  write(8): " << field.write(movement, Value::real(8.0)) << '\n';
-			const Value updated = field.read(movement);
-			std::cout << "  updated: " << *updated.getIf<double>() << '\n';
-		}
-		else if (const auto* grounded = value.getIf<bool>())
-		{
-			std::cout << field.name << ": " << *grounded << '\n';
-		}
+		std::cerr << "Movement is missing from the registry\n";
+		return 1;
 	}
 
-	return 0;
+	std::cout << "\nComponent registry\n";
+	std::cout << component->name << '\n';
+	for (const auto& field : component->fields)
+	{
+		std::cout << "  " << field.name;
+		if (field.range)
+			std::cout << " [" << field.range->minimum << ", " << field.range->maximum << ']';
+		std::cout << '\n';
+	}
+	std::cout << "Missing: " << (findComponent("Missing") == nullptr ? "not found" : "found") << '\n';
+
+	const auto speed = std::ranges::find(component->fields, "speed", &FieldInfo::name);
+	if (speed == component->fields.end())
+	{
+		std::cerr << "Movement.speed is missing from the registry\n";
+		return 1;
+	}
+
+	Movement movement{};
+	const auto movementRef = ComponentRef::from(movement);
+	const auto healthRef = ComponentRef::from(health);
+	const auto before = speed->read(movementRef);
+	const bool wroteSpeed = speed->write(movementRef, Value::real(8.0));
+	const auto after = speed->read(movementRef);
+	const bool rejectedHealthRead = !speed->read(healthRef);
+	const bool rejectedHealthWrite = !speed->write(healthRef, Value::real(12.0));
+
+	const auto* initialSpeed = before ? before->getIf<double>() : nullptr;
+	const auto* updatedSpeed = after ? after->getIf<double>() : nullptr;
+	if (initialSpeed && updatedSpeed)
+		std::cout << "Movement.speed: " << *initialSpeed << " -> " << *updatedSpeed << '\n';
+	std::cout << "Rejected Health read: " << rejectedHealthRead << '\n';
+	std::cout << "Rejected Health write: " << rejectedHealthWrite << '\n';
+
+	return initialSpeed && *initialSpeed == 5.0 && wroteSpeed && updatedSpeed && *updatedSpeed == 8.0
+		&& rejectedHealthRead && rejectedHealthWrite ? 0 : 1;
 }

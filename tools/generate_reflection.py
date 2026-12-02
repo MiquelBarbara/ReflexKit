@@ -86,9 +86,15 @@ def main():
             f"constexpr Field<{name}> {name}Fields[] = {{",
             *declarations,
             "};",
+            f"constexpr auto {name}FieldInfo = describeFields<{name}Fields>();",
         ]))
 
-    generated = "\n\n".join([*enum_metadata, *field_tables])
+    registry = "\n".join([
+        f"constexpr std::array<ComponentDescriptor, {len(components)}> componentDescriptors = {{{{",
+        *(f'    {{"{name}", {name}FieldInfo}},' for name in components),
+        "}};",
+    ])
+    generated = "\n\n".join([*enum_metadata, *field_tables, registry])
     output = source.with_name("reflection.generated.h")
     output.write_text(generated + "\n", encoding="utf-8")
 

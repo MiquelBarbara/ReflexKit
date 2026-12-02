@@ -15,8 +15,15 @@ constexpr Field<Health> HealthFields[] = {
     reflect<Health, &Health::lives>("lives", std::nullopt),
     reflect<Health, &Health::state>("state", std::nullopt),
 };
+constexpr auto HealthFieldInfo = describeFields<HealthFields>();
 
 constexpr Field<Movement> MovementFields[] = {
     reflect<Movement, &Movement::speed>("speed", FloatRange{0.0f, 20.0f}),
     reflect<Movement, &Movement::grounded>("grounded", std::nullopt),
 };
+constexpr auto MovementFieldInfo = describeFields<MovementFields>();
+
+constexpr std::array<ComponentDescriptor, 2> componentDescriptors = {{
+    {"Health", HealthFieldInfo},
+    {"Movement", MovementFieldInfo},
+}};
